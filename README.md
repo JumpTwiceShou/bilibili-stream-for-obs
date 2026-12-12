@@ -29,15 +29,17 @@
 
 ### Windows
 
-1. 从本仓库 [最新发布页](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest) 下载 Windows x64 安装包。
-2. 解压压缩包。
-3. 将解压后的 `bilibili-stream-for-obs` 文件夹放到 OBS 插件目录：
+1. 从本仓库 [最新发布页](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest) 下载 `*-windows-x64-Installer.exe` 并运行。
+2. 按安装向导确认插件目录。默认目录为：
 
    ```text
-   C:\ProgramData\obs-studio\plugins
+   C:\ProgramData\obs-studio\plugins\bilibili-stream-for-obs
    ```
 
-4. 确认目录结构如下：
+3. 便携版 OBS 可将安装目录改为 OBS 安装目录下的 `plugins\bilibili-stream-for-obs`。
+4. 安装完成后启动 OBS Studio。卸载时从 Windows“应用和功能”中移除，或运行插件目录中的 `uninstall.exe`。
+
+也可以下载 ZIP 手动安装。将解压后的 `bilibili-stream-for-obs` 文件夹放到 OBS 插件目录。确认目录结构如下：
 
    ```text
    C:\ProgramData\obs-studio\plugins\
@@ -50,7 +52,7 @@
 
    便携版 OBS 请将同一文件夹放到 OBS 安装目录下的 `plugins` 文件夹，不要使用旧的 `obs-plugins` 文件夹。
 
-5. 重启 OBS Studio，菜单栏中出现“Bilibili直播”即代表插件已加载。
+重启 OBS Studio，菜单栏中出现“Bilibili直播”即代表插件已加载。
 
 使用手机 Bilibili App 扫描插件窗口里的二维码完成人脸验证。B 站确认后，插件会自动重试开播。开播准备期间如果获取直播版本超时，可以在同一窗口手动重试。其他安全验证类型可前往 B 站直播中心。
 
@@ -137,7 +139,7 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
-GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建并打包 Windows x64 ZIP。版本标签还会生成草稿 Release 和 `CHECKSUMS.txt`。
+GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建 Windows x64、macOS Universal、macOS x86_64、Ubuntu 22.04/24.04 和 Flatpak x86_64 版本。版本标签会在所有平台成功后生成草稿 Release，包含 Windows Setup、Windows ZIP、两个 macOS PKG、Ubuntu DEB 与调试符号包、Flatpak、源码包以及 `CHECKSUMS.txt`。
 
 ## 致谢与参考
 

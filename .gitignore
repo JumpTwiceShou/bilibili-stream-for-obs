@@ -27,6 +27,8 @@
 !README_en.md
 !CHANGELOG.md
 !RELEASE-*.md
+!com.obsproject.Studio.Plugin.BilibiliStream.metainfo.xml
+!com.obsproject.Studio.Plugin.BilibiliStream.yaml
 
 # Exclude lock files
 *.lock.json

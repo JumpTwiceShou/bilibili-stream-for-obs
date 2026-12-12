@@ -49,15 +49,17 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
 
 ### Windows
 
-1. Download the Windows x64 ZIP from the [latest release](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest).
-2. Extract the archive.
-3. Move the extracted `bilibili-stream-for-obs` folder into:
+1. Download and run `*-windows-x64-Installer.exe` from the [latest release](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest).
+2. Confirm the plugin directory in the setup wizard. The default is:
 
    ```text
-   C:\ProgramData\obs-studio\plugins
+   C:\ProgramData\obs-studio\plugins\bilibili-stream-for-obs
    ```
 
-4. Verify the structure:
+3. For portable OBS, change the destination to `plugins\bilibili-stream-for-obs` under the OBS installation directory.
+4. Start OBS Studio after installation. Uninstall from Windows Apps & Features or by running `uninstall.exe` in the plugin directory.
+
+The ZIP remains available for manual installation. Place the extracted `bilibili-stream-for-obs` folder under the OBS plugin directory and verify the structure:
 
    ```text
    C:\ProgramData\obs-studio\plugins\
@@ -70,7 +72,7 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
 
    For portable OBS, place the same folder in the `plugins` folder under the OBS installation directory, not the legacy `obs-plugins` folder.
 
-5. Restart OBS Studio. The plugin is loaded when the `Bilibili直播` menu appears.
+Restart OBS Studio. The plugin is loaded when the `Bilibili直播` menu appears.
 
 Scan the QR code in the plugin window with the Bilibili mobile app. The plugin retries the start after Bilibili confirms verification. If the livestream version lookup times out, use the manual retry button in the same window. Other security challenges can be completed in Bilibili Live Center.
 
@@ -127,7 +129,7 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
-GitHub Actions builds and packages the Windows x64 ZIP on pushes to `main`, manual runs, and version tags. Version tags also create a draft release with `CHECKSUMS.txt`.
+GitHub Actions builds Windows x64, macOS Universal, macOS x86_64, Ubuntu 22.04/24.04, and Flatpak x86_64 packages on pushes to `main`, manual runs, and version tags. Version tags create a draft release after every platform succeeds, containing the Windows Setup and ZIP, both macOS PKGs, Ubuntu DEBs and debug-symbol packages, the Flatpak bundle, the source archive, and `CHECKSUMS.txt`.
 
 ## License
 
