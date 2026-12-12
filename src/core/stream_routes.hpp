@@ -14,7 +14,7 @@ struct StreamRoute {
 using StreamRoutes = QVector<StreamRoute>;
 StreamRoutes parseObsStreamRoutes(const QByteArray &json);
 StreamRoutes obsStreamRoutes();
-int preferredStreamRoute(const StreamRoutes &routes, const QString &apiAddress, bool streamProxy);
+int preferredStreamRoute(const StreamRoutes &routes, const QString &apiAddress);
 void measureDirectRoutes(QObject *context, StreamRoutes routes, std::function<void(StreamRoutes)> complete,
 			 int timeoutMs = 2500);
 bool applyObsStreamRoute(const QString &address, const std::string &key, QString &error);

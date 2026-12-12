@@ -38,7 +38,6 @@ bool ConfigManager::loadSettings(obs_data_t *settings, bool legacyFormat, std::s
 	obs_data_set_default_bool(settings, "sync_obs_stop", true);
 	m_config.sync_obs_start = obs_data_get_bool(settings, "sync_obs_start");
 	m_config.sync_obs_stop = obs_data_get_bool(settings, "sync_obs_stop");
-	m_config.proxy_unlocked = obs_data_get_bool(settings, "proxy_unlocked");
 	const std::string protectedStream = obs_data_get_string(settings, "stream_credentials_protected");
 	if (!protectedStream.empty()) {
 		std::string plain;
@@ -162,7 +161,6 @@ bool ConfigManager::save()
 		return false;
 	}
 	obs_data_set_string(settings, "stream_credentials_protected", protectedStream.c_str());
-	obs_data_set_bool(settings, "proxy_unlocked", m_config.proxy_unlocked);
 	obs_data_set_string(settings, "room_id", m_config.room_id.c_str());
 	obs_data_set_string(settings, "mid", m_config.mid.c_str());
 	obs_data_set_string(settings, "title", m_config.title.c_str());

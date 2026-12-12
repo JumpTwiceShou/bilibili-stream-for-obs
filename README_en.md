@@ -11,6 +11,7 @@ The first public release of this repository is `1.0.0`. The basic workflow follo
 - Show the current Bilibili identity verification QR in the native window and retry the start when Bilibili confirms verification.
 - Keep manual retry available after a livestream version lookup times out. The login menu can refresh login and room status.
 - Check for plugin updates in the background after a failed stream start and offer a link to the latest release when an update is available.
+- Remove the unused proxy / VPN components so the plugin uses only direct OBS and Bilibili streaming paths.
 
 ## Changes in 1.3.1
 
@@ -19,7 +20,6 @@ The first public release of this repository is `1.0.0`. The basic workflow follo
 - Updated QR login, clearer room status and account isolation.
 - Stream route recommendations, copy actions and one-click OBS configuration.
 - Room update retries, build identification and request cancellation improvements.
-- A mysterious solution for certain cases where OBS streaming is prohibited.
 
 ## 1.3.0 withdrawn
 
@@ -30,7 +30,6 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
 - Updated QR login, clearer room status and account isolation.
 - Stream route recommendations, copy actions and one-click OBS configuration.
 - Room update retries, build identification and request cancellation improvements.
-- A mysterious solution for certain cases where OBS streaming is prohibited.
 
 ## Changes in 1.2.0
 

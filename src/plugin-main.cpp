@@ -33,7 +33,6 @@
 #include "core/obs_service_guard.hpp"
 #include "core/stream_routes.hpp"
 #include "ui/stream_routes_dialog.hpp"
-#include "proxy/api_request_gate.hpp"
 #include "ui/native_start_filter.hpp"
 #include "ui/toggle_switch.hpp"
 #include "http_client.hpp"
@@ -41,8 +40,6 @@
 #include "ui/dialog_factory.hpp"
 #include "ui/locale.hpp"
 #include "ui/menu_manager.hpp"
-#include "ui/proxy_dialog.hpp"
-#include "proxy/proxy_service.hpp"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
@@ -216,7 +213,6 @@ private slots:
 	void onStreamToggle();
 	void onOpenRoom();
 	void onUpdateRoomInfo();
-	void onProxySettings();
 	void onSyncSettings();
 	void onStreamRoutes();
 	bool startPreparedObs(const QString &address, QString &error);
@@ -227,8 +223,6 @@ private:
 	bool enqueue(std::function<void()> task);
 	void handleFrontendEvent(enum obs_frontend_event event);
 	void beginObsStart();
-	void unlockProxyForError(const std::string &message);
-	void updateProxyVisibility();
 	void requestManagedStop();
 	void attemptManagedStop();
 	void finishManagedStop(const StopSyncResult &result);
@@ -239,9 +233,6 @@ private:
 	void setControlsBusy(bool busy);
 	void setLiveState(bool isLive);
 	void saveConfig(bool notifyFailure = false);
-	void applyProxyRouting();
-	bool proxyLocked() const;
-	bool prepareProxyStream(QString &error);
 	void openLiveRoom();
 	void handleStartAttempt(StartAttempt result);
 	void checkForUpdateAfterStartFailure();
@@ -261,7 +252,6 @@ private:
 	bool m_startObsAfterPrepare = false;
 	bool m_shuttingDown = false;
 	int m_stopAttempts = 0;
-	int m_stopReconnects = 0;
 	QElapsedTimer m_stopElapsed;
 	QTimer m_stopRetry;
 	QNetworkAccessManager m_releaseNetwork;
@@ -270,16 +260,8 @@ private:
 	QElapsedTimer m_releaseCheckElapsed;
 	QString m_notifiedRelease;
 	Core::ObsServiceGuard m_directService;
-	Proxy::Settings m_proxySettings;
-	QString m_proxyConfigPath, m_proxyCorePath;
-	std::unique_ptr<Proxy::Runtime> m_proxy;
-	std::unique_ptr<Proxy::ApiRequestGate> m_apiGate;
 	Core::StreamRoutes m_routes;
 	bool m_routesFresh = false;
-	Proxy::StreamRelay m_relay;
-	Proxy::ServiceGuard m_proxyService;
-	std::string m_proxyTarget, m_proxyKey;
-	bool m_reprepareProxy = false;
 };
 
 BilibiliStreamPlugin::BilibiliStreamPlugin(QMainWindow *parent)
@@ -288,50 +270,16 @@ BilibiliStreamPlugin::BilibiliStreamPlugin(QMainWindow *parent)
 {
 	m_config.load();
 	m_restoredLogin = Core::restoreSavedAccount(m_config.config());
-	char *proxyPath = obs_module_config_path("proxy.json");
-	char *corePath = obs_module_file("proxy/sing-box.exe");
-	m_proxyConfigPath = QString::fromUtf8(proxyPath ? proxyPath : "");
-	m_proxyCorePath = QString::fromUtf8(corePath ? corePath : "");
-	bfree(proxyPath);
-	bfree(corePath);
-	QString proxyError;
-	if (!Proxy::loadSettings(m_proxyConfigPath, m_proxySettings, proxyError))
-		obs_log(LOG_WARNING, "Saved proxy settings could not be loaded; direct fallback is blocked");
 	m_stopRetry.setSingleShot(true);
 	connect(&m_stopRetry, &QTimer::timeout, this, &BilibiliStreamPlugin::attemptManagedStop);
-	m_proxy = std::make_unique<Proxy::Runtime>(m_proxyCorePath);
-	m_proxy->setAutoReconnect(true);
-	m_apiGate = std::make_unique<Proxy::ApiRequestGate>(
-		*m_proxy, [this] { return m_proxySettings; },
-		[](std::function<void()> task) { return Http::HttpClient::enqueue(std::move(task)); });
-	connect(m_proxy.get(), &Proxy::Runtime::changed, this, [this] {
-		Http::HttpClient::setProxy(m_proxySettings.apiEnabled(), m_proxy->endpoint());
-		if (!m_proxy->endpoint().ready()) {
-			m_proxyService.invalidate();
-			if (!m_stopSyncInFlight && m_config.config().managed_session && m_proxySettings.streamEnabled())
-				m_reprepareProxy = !m_proxyTarget.empty();
-		} else if (m_reprepareProxy && m_config.config().managed_session && m_proxySettings.streamEnabled()) {
-			m_reprepareProxy = false;
-			QString error;
-			if (!prepareProxyStream(error))
-				obs_log(LOG_WARNING, "Could not reprepare Bilibili proxy stream");
-		}
-	});
-	connect(&m_relay, &Proxy::StreamRelay::failed, this, [this](const QString &) {
-		m_proxyService.invalidate();
-		obs_log(LOG_WARNING, "Bilibili stream proxy connection failed; no direct fallback");
-	});
-	applyProxyRouting();
 	connect(m_menu, &UI::MenuManager::scanQrcodeClicked, this, &BilibiliStreamPlugin::onScanQrcode);
 	connect(m_menu, &UI::MenuManager::refreshRoomClicked, this, &BilibiliStreamPlugin::refreshAccountState);
 	connect(m_menu, &UI::MenuManager::logoutClicked, this, &BilibiliStreamPlugin::onLogout);
 	connect(m_menu, &UI::MenuManager::streamToggleClicked, this, &BilibiliStreamPlugin::onStreamToggle);
 	connect(m_menu, &UI::MenuManager::openRoomClicked, this, &BilibiliStreamPlugin::onOpenRoom);
 	connect(m_menu, &UI::MenuManager::updateRoomInfoClicked, this, &BilibiliStreamPlugin::onUpdateRoomInfo);
-	connect(m_menu, &UI::MenuManager::proxySettingsClicked, this, &BilibiliStreamPlugin::onProxySettings);
 	connect(m_menu, &UI::MenuManager::syncSettingsClicked, this, &BilibiliStreamPlugin::onSyncSettings);
 	connect(m_menu, &UI::MenuManager::streamRoutesClicked, this, &BilibiliStreamPlugin::onStreamRoutes);
-	updateProxyVisibility();
 	if (auto *button = parent->findChild<QPushButton *>("streamButton")) {
 		new UI::NativeStartFilter(
 			button, [this] { return m_config.config().sync_obs_start && !obs_frontend_streaming_active(); },
@@ -353,15 +301,7 @@ BilibiliStreamPlugin::~BilibiliStreamPlugin()
 		disconnect(m_releaseQuery, nullptr, this, nullptr);
 	delete m_updatePrompt.data();
 	m_stopRetry.stop();
-	m_apiGate.reset();
 	m_directService.restore();
-	m_proxyService.restore();
-	m_relay.stop();
-	if (m_proxy) {
-		disconnect(m_proxy.get(), nullptr, this, nullptr);
-		m_proxy->stop();
-	}
-	Http::HttpClient::setProxy(true, {});
 	if (m_frontendCallbackRegistered) {
 		obs_frontend_remove_event_callback(&BilibiliStreamPlugin::frontendEventCallback, this);
 		m_frontendCallbackRegistered = false;
@@ -373,7 +313,7 @@ BilibiliStreamPlugin::~BilibiliStreamPlugin()
 
 bool BilibiliStreamPlugin::enqueue(std::function<void()> task)
 {
-	if (m_apiGate->enqueue(std::move(task)))
+	if (Http::HttpClient::enqueue(std::move(task)))
 		return true;
 	obs_log(LOG_ERROR, "Background request queue is unavailable");
 	return false;
@@ -397,25 +337,12 @@ void BilibiliStreamPlugin::handleFrontendEvent(enum obs_frontend_event event)
 		m_shuttingDown = event == OBS_FRONTEND_EVENT_EXIT;
 		m_startObsAfterPrepare = false;
 		m_directService.restore();
-		m_reprepareProxy = false;
-		m_proxyService.restore();
-		m_relay.stop();
-		m_proxyTarget.clear();
-		m_proxyKey.clear();
 	}
 	if (event != OBS_FRONTEND_EVENT_STREAMING_STOPPED)
 		return;
 	m_directService.restore();
-	m_proxyService.invalidate();
-	m_relay.stop();
-	m_reprepareProxy = false;
 	if (m_config.config().sync_obs_stop && m_config.config().managed_session)
 		requestManagedStop();
-	else {
-		m_proxyService.restore();
-		m_proxyTarget.clear();
-		m_proxyKey.clear();
-	}
 }
 
 void BilibiliStreamPlugin::beginObsStart()
@@ -431,11 +358,6 @@ void BilibiliStreamPlugin::beginObsStart()
 	if (m_config.config().room_id.empty()) {
 		checkForUpdateAfterStartFailure();
 		UI::DialogFactory::message(UI::text("Room.IdMissingLogin"), UI::text("Dialog.StartFailed"));
-		return;
-	}
-	if (m_proxySettings.streamEnabled() && !m_proxy->endpoint().ready()) {
-		checkForUpdateAfterStartFailure();
-		UI::DialogFactory::message(UI::text("Sync.ProxyUnavailable"), UI::text("Dialog.StartFailed"));
 		return;
 	}
 	m_startObsAfterPrepare = true;
@@ -461,7 +383,6 @@ void BilibiliStreamPlugin::requestManagedStop()
 	m_stopSyncInFlight = true;
 	setControlsBusy(true);
 	m_stopAttempts = 0;
-	m_stopReconnects = 0;
 	m_stopElapsed.start();
 	attemptManagedStop();
 }
@@ -470,19 +391,10 @@ void BilibiliStreamPlugin::attemptManagedStop()
 {
 	if (!m_stopSyncInFlight || m_shuttingDown)
 		return;
-	const bool recoveryExhausted = m_stopReconnects >= 3 && !m_proxy->starting() && !m_proxy->endpoint().ready();
-	if (m_stopElapsed.elapsed() > 180000 || m_stopAttempts >= 3 || recoveryExhausted) {
+	if (m_stopElapsed.elapsed() > 180000 || m_stopAttempts >= 3) {
 		m_stopSyncInFlight = false;
 		setControlsBusy(false);
 		UI::DialogFactory::message(UI::text("Sync.StopFailed"), UI::text("Dialog.StopFailed"));
-		return;
-	}
-	if (m_proxySettings.apiEnabled() && !m_proxy->endpoint().ready()) {
-		if (!m_proxy->starting()) {
-			++m_stopReconnects;
-			m_proxy->start(m_proxySettings);
-		}
-		m_stopRetry.start(1000);
 		return;
 	}
 	++m_stopAttempts;
@@ -508,11 +420,7 @@ void BilibiliStreamPlugin::finishManagedStop(const StopSyncResult &result)
 		m_stopRetry.stop();
 		if (!obs_frontend_streaming_active()) {
 			m_directService.restore();
-			m_proxyService.restore();
-			m_relay.stop();
 		}
-		m_proxyTarget.clear();
-		m_proxyKey.clear();
 		m_config.config().managed_session = false;
 		setLiveState(false);
 		saveConfig(false);
@@ -521,9 +429,6 @@ void BilibiliStreamPlugin::finishManagedStop(const StopSyncResult &result)
 	}
 	// Retain ownership until an acknowledged stop or an explicit offline status.
 	obs_log(LOG_WARNING, "Bilibili stop failed; retry %d/3 pending", m_stopAttempts);
-	if (m_proxySettings.apiEnabled() && m_stopAttempts < 3 &&
-	    (!result.liveStatusKnown || !m_proxy->endpoint().ready()))
-		m_proxy->start(m_proxySettings);
 	m_stopRetry.start(2000);
 }
 
@@ -572,13 +477,8 @@ void BilibiliStreamPlugin::finishAccountRefresh(const AccountResult &result, boo
 	if (accountChanged || !result.loggedIn || next.last_rtmp_key.empty()) {
 		m_routes.clear();
 		m_routesFresh = false;
-		m_proxyTarget.clear();
-		m_proxyKey.clear();
-		m_reprepareProxy = false;
 		if (!obs_frontend_streaming_active() && !next.managed_session) {
 			m_directService.restore();
-			m_proxyService.restore();
-			m_relay.stop();
 		}
 	}
 	m_restoredLogin = false;
@@ -630,8 +530,6 @@ void BilibiliStreamPlugin::updateLoginStatus()
 void BilibiliStreamPlugin::setControlsBusy(bool busy)
 {
 	m_operationInFlight = busy;
-	if (m_apiGate)
-		m_apiGate->setHeld(busy || m_stopSyncInFlight);
 	const auto &config = m_config.config();
 	const Core::ControlState state = Core::controlState(busy || m_stopSyncInFlight, config.login_status,
 							    !config.room_id.empty(), !config.cookies.empty());
@@ -660,7 +558,6 @@ void BilibiliStreamPlugin::onLogout()
 	m_config.config() = Bili::Config();
 	m_config.config().sync_obs_start = previousConfig.sync_obs_start;
 	m_config.config().sync_obs_stop = previousConfig.sync_obs_stop;
-	m_config.config().proxy_unlocked = previousConfig.proxy_unlocked;
 	if (!m_config.save()) {
 		m_config.config() = previousConfig;
 		updateLoginStatus();
@@ -772,13 +669,6 @@ void BilibiliStreamPlugin::onStreamToggle()
 		requestManagedStop();
 		return;
 	}
-	if (m_proxySettings.streamEnabled() && !m_config.config().managed_session && !m_proxy->endpoint().ready()) {
-		if (!m_stopAction)
-			checkForUpdateAfterStartFailure();
-		UI::DialogFactory::message(QStringLiteral("代理未就绪，请打开代理设置检测节点或重新保存。"),
-					   UI::text("Dialog.StartFailed"));
-		return;
-	}
 	if (obs_frontend_streaming_active() && !m_config.config().managed_session) {
 		if (!m_stopAction)
 			checkForUpdateAfterStartFailure();
@@ -809,10 +699,8 @@ void BilibiliStreamPlugin::onStreamToggle()
 				    UI::DialogFactory::message(QString::fromUtf8(message), UI::text("Dialog.StopFailed"));
 				    return;
 			    }
-			    if (!obs_frontend_streaming_active()) {
-				    m_proxyService.restore();
-				    m_relay.stop();
-			    }
+			    if (!obs_frontend_streaming_active())
+				    m_directService.restore();
 			    setLiveState(false);
 			    saveConfig(true);
 			    UI::DialogFactory::message(UI::text("Room.LiveStopped"), UI::text("Common.Message"));
@@ -843,7 +731,6 @@ void BilibiliStreamPlugin::handleStartAttempt(StartAttempt result)
 		return;
 	}
 	if (result.started && !result.routesResolved) {
-		result.config.proxy_unlocked |= m_config.config().proxy_unlocked;
 		result.config.managed_session = true;
 		result.config.last_rtmp_address = result.rtmpAddress;
 		result.config.last_rtmp_key = result.rtmpCode;
@@ -864,25 +751,19 @@ void BilibiliStreamPlugin::handleStartAttempt(StartAttempt result)
 			m_routes.prepend({QStringLiteral("本次 B 站返回的地址"),
 					  QString::fromStdString(result.rtmpAddress), -1});
 		result.routesResolved = true;
-		if (m_proxySettings.streamEnabled()) {
-			result.selectedAddress = result.rtmpAddress;
-			handleStartAttempt(std::move(result));
-		} else {
-			Core::measureDirectRoutes(
-				this, m_routes, [this, result = std::move(result)](Core::StreamRoutes routes) mutable {
-					m_routes = std::move(routes);
-					m_routesFresh = true;
-					const int selected = Core::preferredStreamRoute(
-						m_routes, QString::fromStdString(result.rtmpAddress), false);
-					result.selectedAddress = selected >= 0 ? m_routes[selected].url.toStdString()
-									       : result.rtmpAddress;
-					handleStartAttempt(std::move(result));
-				});
-		}
+		Core::measureDirectRoutes(
+			this, m_routes, [this, result = std::move(result)](Core::StreamRoutes routes) mutable {
+				m_routes = std::move(routes);
+				m_routesFresh = true;
+				const int selected = Core::preferredStreamRoute(
+					m_routes, QString::fromStdString(result.rtmpAddress));
+				result.selectedAddress = selected >= 0 ? m_routes[selected].url.toStdString()
+								       : result.rtmpAddress;
+				handleStartAttempt(std::move(result));
+			});
 		return;
 	}
 	if (result.started) {
-		result.config.proxy_unlocked |= m_config.config().proxy_unlocked;
 		result.config.last_rtmp_address = result.rtmpAddress;
 		result.config.last_rtmp_key = result.rtmpCode;
 		result.config.selected_rtmp_address = result.selectedAddress;
@@ -890,28 +771,6 @@ void BilibiliStreamPlugin::handleStartAttempt(StartAttempt result)
 		m_config.config().managed_session = true;
 		setLiveState(true);
 		saveConfig(true);
-		if (m_proxySettings.streamEnabled()) {
-			m_proxyTarget = result.selectedAddress;
-			m_proxyKey = result.rtmpCode;
-			QString error;
-			if (!prepareProxyStream(error)) {
-				checkForUpdateAfterStartFailure();
-				m_startObsAfterPrepare = false;
-				setControlsBusy(false);
-				UI::DialogFactory::message(
-					QStringLiteral("B 站已开播，但代理推流准备失败：\n") + error +
-						QStringLiteral("\n请先通过插件停止 B 站直播，再检查代理设置。"),
-					UI::text("Dialog.StartFailed"));
-				return;
-			}
-			setControlsBusy(false);
-			if (std::exchange(m_startObsAfterPrepare, false)) {
-				obs_frontend_streaming_start();
-				return;
-			}
-			onStreamRoutes();
-			return;
-		}
 		setControlsBusy(false);
 		if (std::exchange(m_startObsAfterPrepare, false)) {
 			if (!m_directService.install(result.selectedAddress, result.rtmpCode)) {
@@ -962,11 +821,7 @@ void BilibiliStreamPlugin::handleStartAttempt(StartAttempt result)
 	checkForUpdateAfterStartFailure();
 	m_startObsAfterPrepare = false;
 	setControlsBusy(false);
-	unlockProxyForError(result.message);
-	const QString help = Core::isIpFollowerRestriction(result.message)
-				     ? QStringLiteral("\n可从 Bilibili 菜单的“代理设置”配置接口连接。")
-				     : QString();
-	UI::DialogFactory::message(QString::fromUtf8(result.message) + help, UI::text("Dialog.StartFailed"));
+	UI::DialogFactory::message(QString::fromUtf8(result.message), UI::text("Dialog.StartFailed"));
 }
 
 void BilibiliStreamPlugin::checkForUpdateAfterStartFailure()
@@ -1139,7 +994,6 @@ void BilibiliStreamPlugin::handleFaceAuthRequired(const Bili::Config &config, co
 						    callback(decision, result.followUp.faceUrl, {});
 						    return;
 					    }
-					    unlockProxyForError(result.message);
 					    if (decision == Core::FaceAuthRetryDecision::Failed)
 						    checkForUpdateAfterStartFailure();
 					    session->completedAttempt = std::move(result);
@@ -1228,76 +1082,6 @@ void BilibiliStreamPlugin::applyRoomChanges(const UI::RoomChanges &changes, UI::
 
 static BilibiliStreamPlugin *plugin = nullptr;
 
-bool BilibiliStreamPlugin::proxyLocked() const
-{
-	return m_operationInFlight || m_stopSyncInFlight || obs_frontend_streaming_active();
-}
-bool BilibiliStreamPlugin::prepareProxyStream(QString &error)
-{
-	const bool prepared = m_relay.start(QString::fromStdString(m_proxyTarget), m_proxy->endpoint(), error);
-	const QString relayError = error;
-	const bool installed = m_proxyService.install(prepared ? m_relay.localUrl() : QString(), m_proxyKey,
-						      m_proxy->endpoint(), error);
-	if (!prepared)
-		error = relayError;
-	return prepared && installed;
-}
-void BilibiliStreamPlugin::applyProxyRouting()
-{
-	if (m_config.config().managed_session) {
-		m_proxyService.invalidate();
-		m_relay.stop();
-		m_reprepareProxy = m_proxySettings.streamEnabled() && !m_proxyTarget.empty();
-	} else {
-		m_proxyService.restore();
-		m_relay.stop();
-		m_reprepareProxy = false;
-	}
-	Http::HttpClient::setProxy(m_proxySettings.apiEnabled(), {});
-	if (m_proxySettings.keepRunning()) {
-		m_proxy->setAutoReconnect(true);
-		m_proxy->start(m_proxySettings);
-	} else
-		m_proxy->stop();
-	Http::HttpClient::setProxy(m_proxySettings.apiEnabled(), m_proxy->endpoint());
-}
-void BilibiliStreamPlugin::onProxySettings()
-{
-	UI::proxyDialog(
-		static_cast<QWidget *>(obs_frontend_get_main_window()), m_proxySettings, *m_proxy, m_proxyCorePath,
-		[this] { return proxyLocked(); },
-		[this](const Proxy::Settings &settings, QString &error) {
-			if (!Proxy::validateChange(m_proxySettings, settings, obs_frontend_streaming_active(),
-						   m_operationInFlight || m_stopSyncInFlight,
-						   m_config.config().managed_session, error))
-				return false;
-			if (!Proxy::saveSettings(m_proxyConfigPath, settings, error))
-				return false;
-			m_proxySettings = settings;
-			applyProxyRouting();
-			return true;
-		});
-}
-
-void BilibiliStreamPlugin::updateProxyVisibility()
-{
-	if (!m_config.config().proxy_unlocked &&
-	    (m_proxySettings.enabled || !m_proxySettings.uri.isEmpty() || !m_proxySettings.ovpnProfile.isEmpty())) {
-		m_config.config().proxy_unlocked = true;
-		saveConfig(false);
-	}
-	m_menu->actions().proxySettings->setVisible(m_config.config().proxy_unlocked);
-}
-
-void BilibiliStreamPlugin::unlockProxyForError(const std::string &message)
-{
-	if (!Core::isIpFollowerRestriction(message) || m_config.config().proxy_unlocked)
-		return;
-	m_config.config().proxy_unlocked = true;
-	saveConfig(false);
-	updateProxyVisibility();
-}
-
 bool BilibiliStreamPlugin::startPreparedObs(const QString &address, QString &error)
 {
 	if (m_operationInFlight || m_stopSyncInFlight || m_shuttingDown || obs_frontend_streaming_active()) {
@@ -1315,22 +1099,9 @@ bool BilibiliStreamPlugin::startPreparedObs(const QString &address, QString &err
 		error = QStringLiteral("请选择有效的推流线路。");
 		return false;
 	}
-	if (m_proxySettings.streamEnabled()) {
-		if (!m_proxy->endpoint().ready()) {
-			error = UI::text("Sync.ProxyUnavailable");
-			return false;
-		}
-		m_directService.restore();
-		m_proxyTarget = address.toStdString();
-		m_proxyKey = config.last_rtmp_key;
-		if (!prepareProxyStream(error))
-			return false;
-	} else {
-		m_proxyService.restore();
-		if (!m_directService.install(address.toStdString(), config.last_rtmp_key)) {
-			error = UI::text("Sync.PrepareFailed");
-			return false;
-		}
+	if (!m_directService.install(address.toStdString(), config.last_rtmp_key)) {
+		error = UI::text("Sync.PrepareFailed");
+		return false;
 	}
 	m_config.config().selected_rtmp_address = address.toStdString();
 	saveConfig(false);
@@ -1354,7 +1125,7 @@ void BilibiliStreamPlugin::onStreamRoutes()
 			m_routes.prepend({QStringLiteral("上次 B 站返回的地址"),
 					  QString::fromStdString(config.last_rtmp_address), -1});
 	}
-	if (!m_proxySettings.streamEnabled() && !m_routesFresh) {
+	if (!m_routesFresh) {
 		setControlsBusy(true);
 		Core::measureDirectRoutes(this, m_routes, [this](Core::StreamRoutes routes) {
 			m_routes = std::move(routes);
@@ -1365,8 +1136,8 @@ void BilibiliStreamPlugin::onStreamRoutes()
 		return;
 	}
 	m_routesFresh = false;
-	const int selected = Core::preferredStreamRoute(m_routes, QString::fromStdString(config.last_rtmp_address),
-							m_proxySettings.streamEnabled());
+	const int selected =
+		Core::preferredStreamRoute(m_routes, QString::fromStdString(config.last_rtmp_address));
 	UI::StreamRouteActions actions;
 	actions.obsActive = [] {
 		return obs_frontend_streaming_active();
@@ -1383,25 +1154,16 @@ void BilibiliStreamPlugin::onStreamRoutes()
 	};
 	UI::streamRoutesDialog(
 		static_cast<QWidget *>(obs_frontend_get_main_window()), m_routes, selected, config.last_rtmp_key,
-		m_proxySettings.streamEnabled(), config.managed_session,
+		config.managed_session,
 		[this](const QString &address, QString &error) {
 			if (m_operationInFlight || m_stopSyncInFlight || obs_frontend_streaming_active()) {
 				error = QStringLiteral("请等待当前操作完成并停止 OBS 推流，再替换配置。");
 				return false;
 			}
 			const auto key = m_config.config().last_rtmp_key;
-			if (m_proxySettings.streamEnabled()) {
-				m_directService.restore();
-				m_proxyTarget = address.toStdString();
-				m_proxyKey = key;
-				if (!prepareProxyStream(error))
-					return false;
-			} else {
-				m_directService.restore();
-				m_proxyService.restore();
-				if (!Core::applyObsStreamRoute(address, key, error))
-					return false;
-			}
+			m_directService.restore();
+			if (!Core::applyObsStreamRoute(address, key, error))
+				return false;
 			m_config.config().selected_rtmp_address = address.toStdString();
 			if (!m_config.save()) {
 				error = QStringLiteral("OBS 配置已替换，但线路记忆保存失败。");
@@ -1471,7 +1233,6 @@ bool obs_module_load(void)
 	}
 	if (!Bili::BiliApi::init())
 		return false;
-	Proxy::registerService();
 	Core::registerManagedService();
 	try {
 		plugin = new BilibiliStreamPlugin(mainWindow);
@@ -1484,8 +1245,7 @@ bool obs_module_load(void)
 		Bili::BiliApi::cleanup();
 		return false;
 	}
-	obs_log(LOG_INFO, "Plugin version: %s; build: %s; private presets: %s", PLUGIN_VERSION, BILIBILI_BUILD_COMMIT,
-		BILIBILI_BUILD_PRIVATE_PRESETS);
+	obs_log(LOG_INFO, "Plugin version: %s; build: %s", PLUGIN_VERSION, BILIBILI_BUILD_COMMIT);
 	obs_log(LOG_INFO, "Plugin loaded successfully");
 	return true;
 }

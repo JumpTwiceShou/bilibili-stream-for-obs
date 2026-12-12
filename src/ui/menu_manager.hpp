@@ -17,7 +17,6 @@ public:
 		QAction *streamToggle = nullptr;
 		QAction *openRoom = nullptr;
 		QAction *updateRoomInfo = nullptr;
-		QAction *proxySettings = nullptr;
 		QAction *syncSettings = nullptr;
 		QAction *streamRoutes = nullptr;
 	};
@@ -33,7 +32,6 @@ signals:
 	void streamToggleClicked();
 	void openRoomClicked();
 	void updateRoomInfoClicked();
-	void proxySettingsClicked();
 	void syncSettingsClicked();
 	void streamRoutesClicked();
 
