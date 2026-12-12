@@ -32,12 +32,13 @@
 
 ## Validation
 
-- Workflow YAML parses successfully.
-- Workflow expression and shell command review completed.
+- Workflow YAML parses successfully and `actionlint` passed.
 - `git diff --check` passed.
-- A live GitHub Actions run was not available from this workspace.
+- First workflow run built the plugin and all test executables with 0 warnings and 0 errors.
+- The first install step failed because CI has no optional personal proxy core; CMake now installs it only when both bundled files exist.
 
 ## Final Result
 
 - Automated Windows x64 build/package workflow is tracked under `.github/workflows`.
 - Version tags produce a draft release with the ZIP and checksum file.
+- Public CI builds no longer require the local personal proxy core.

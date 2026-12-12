@@ -137,7 +137,14 @@ set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_nam
 
 if(WIN32)
   set(PERSONAL_PROXY_CORE "${CMAKE_CURRENT_SOURCE_DIR}/.deps/personal-proxy/sing-box-1.14.3-windows-amd64" CACHE PATH "Verified personal proxy core directory")
-  install(FILES "${PERSONAL_PROXY_CORE}/sing-box.exe" "${PERSONAL_PROXY_CORE}/LICENSE" DESTINATION "${CMAKE_PROJECT_NAME}/data/proxy")
+  if(EXISTS "${PERSONAL_PROXY_CORE}/sing-box.exe" AND EXISTS "${PERSONAL_PROXY_CORE}/LICENSE")
+    install(
+      FILES "${PERSONAL_PROXY_CORE}/sing-box.exe" "${PERSONAL_PROXY_CORE}/LICENSE"
+      DESTINATION "${CMAKE_PROJECT_NAME}/data/proxy"
+    )
+  else()
+    message(STATUS "Personal proxy core not found; skipping bundled proxy resources")
+  endif()
 endif()
 
 if(BUILD_TESTING)
