@@ -28,9 +28,6 @@
 !CHANGELOG.md
 !RELEASE-*.md
 
-# The current GitHub token does not have workflow scope.
-/.github/workflows/
-
 # Exclude lock files
 *.lock.json
 

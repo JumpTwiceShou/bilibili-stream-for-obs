@@ -128,6 +128,8 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
+GitHub Actions builds and packages the Windows x64 ZIP on pushes to `main`, manual runs, and version tags. Version tags also create a draft release with `CHECKSUMS.txt`.
+
 ## License
 
 This repository is released under the GNU General Public License v3.0. See [LICENSE](LICENSE).

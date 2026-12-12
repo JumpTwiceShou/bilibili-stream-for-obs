@@ -1,0 +1,146 @@
+name: Build Windows Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        required: true
+        default: RelWithDebInfo
+        type: choice
+        options:
+          - RelWithDebInfo
+          - Release
+  push:
+    branches:
+      - main
+      - 'release/**'
+    tags:
+      - '[0-9]*'
+      - 'v[0-9]*'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'task/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      product: ${{ steps.meta.outputs.product }}
+      configuration: ${{ steps.meta.outputs.configuration }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare build metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $spec = Get-Content -LiteralPath 'buildspec.json' -Raw | ConvertFrom-Json
+          $version = [string]$spec.version
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw 'buildspec.json does not declare a version.'
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($tagVersion -ne $version) {
+              throw "Tag $env:GITHUB_REF_NAME does not match buildspec.json version $version."
+            }
+            $configuration = 'Release'
+          } elseif ('${{ inputs.configuration }}') {
+            $configuration = '${{ inputs.configuration }}'
+          } else {
+            $configuration = 'RelWithDebInfo'
+          }
+
+          $product = if ($spec.displayName) { [string]$spec.displayName } else { [string]$spec.name }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "product=$product" >> $env:GITHUB_OUTPUT
+          "configuration=$configuration" >> $env:GITHUB_OUTPUT
+
+      - name: Build plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./.github/scripts/Build-Windows.ps1 -Target x64 -Configuration '${{ steps.meta.outputs.configuration }}'
+
+      - name: Package plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./.github/scripts/Package-Windows.ps1 -Target x64 -Configuration '${{ steps.meta.outputs.configuration }}'
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-${{ steps.meta.outputs.version }}-${{ github.sha }}
+          path: release/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Draft GitHub release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-${{ needs.build.outputs.version }}-${{ github.sha }}
+          path: artifacts
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          {
+            echo '### Checksums'
+            echo
+            for file in *.zip; do
+              printf '    %s: %s\n' "$file" "$(sha256sum "$file" | cut -d' ' -f1)"
+            done
+          } > CHECKSUMS.txt
+          cat CHECKSUMS.txt
+
+      - name: Create or update draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if existing_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$existing_draft" != "true" ]]; then
+              echo "::error::Release $TAG is already published; refusing to modify it."
+              exit 1
+            fi
+            gh release upload "$TAG" artifacts/* --clobber
+            exit 0
+          fi
+          gh release create "$TAG" artifacts/*.zip artifacts/CHECKSUMS.txt \
+            --draft \
+            --generate-notes \
+            --title "${{ needs.build.outputs.product }} $TAG" \
+            --target "$GITHUB_SHA"

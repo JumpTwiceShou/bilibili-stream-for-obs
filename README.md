@@ -137,6 +137,8 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
+GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建并打包 Windows x64 ZIP。版本标签还会生成草稿 Release 和 `CHECKSUMS.txt`。
+
 ## 致谢与参考
 
 - [Zarosmm/obs-bilibili-stream](https://github.com/Zarosmm/obs-bilibili-stream)：原生 OBS 插件主体和使用方式参考。
