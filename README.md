@@ -42,13 +42,13 @@
    ```text
    C:\ProgramData\obs-studio\plugins\
    └── bilibili-stream-for-obs\
-       ├── bin\
-       │   └── 64bit\
-       │       └── bilibili-stream-for-obs.dll
+       ├── bilibili-stream-for-obs.dll
        └── data\
            └── locale\
                └── (相关 .ini 语言文件)
    ```
+
+   便携版 OBS 请将同一文件夹放到 OBS 安装目录下的 `plugins` 文件夹，不要使用旧的 `obs-plugins` 文件夹。
 
 5. 重启 OBS Studio，菜单栏中出现“Bilibili直播”即代表插件已加载。
 

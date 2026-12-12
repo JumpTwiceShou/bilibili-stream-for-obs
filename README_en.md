@@ -63,13 +63,13 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
    ```text
    C:\ProgramData\obs-studio\plugins\
    └── bilibili-stream-for-obs\
-       ├── bin\
-       │   └── 64bit\
-       │       └── bilibili-stream-for-obs.dll
+       ├── bilibili-stream-for-obs.dll
        └── data\
            └── locale\
                └── (locale .ini files)
    ```
+
+   For portable OBS, place the same folder in the `plugins` folder under the OBS installation directory, not the legacy `obs-plugins` folder.
 
 5. Restart OBS Studio. The plugin is loaded when the `Bilibili直播` menu appears.
 
