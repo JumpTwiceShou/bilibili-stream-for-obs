@@ -17,11 +17,12 @@ StreamRoutes parseObsStreamRoutes(const QByteArray &json)
 {
 	StreamRoutes routes;
 	const auto services = QJsonDocument::fromJson(json).object()["services"].toArray();
-	for (const auto &entry : services) {
+	for (const auto entry : services) {
 		const auto service = entry.toObject();
 		if (!service["name"].toString().startsWith("Bilibili Live"))
 			continue;
-		for (const auto &item : service["servers"].toArray()) {
+		const auto servers = service["servers"].toArray();
+		for (const auto item : servers) {
 			const auto server = item.toObject();
 			const QUrl url(server["url"].toString(), QUrl::StrictMode);
 			if (!url.isValid() || url.host().isEmpty() ||

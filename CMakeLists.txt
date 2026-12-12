@@ -108,12 +108,15 @@ if(BUILD_TESTING)
     src/core/api_utils.cpp src/core/account_state.cpp src/core/login_utils.cpp src/core/realname_challenge.cpp
     src/json11/json11.cpp)
   target_include_directories(plugin-api-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-  target_link_libraries(plugin-api-tests PRIVATE Qt6::Core Qt6::Network OBS::libobs plugin-support)
+  target_link_libraries(plugin-api-tests PRIVATE Qt6::Core Qt6::Network plugin-support OBS::libobs)
   add_test(NAME plugin-api-tests COMMAND plugin-api-tests)
   add_executable(plugin-http-lifecycle-tests tests/http_lifecycle_tests.cpp src/http_client.cpp
     src/core/login_utils.cpp src/core/api_utils.cpp src/json11/json11.cpp)
   target_include_directories(plugin-http-lifecycle-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-  target_link_libraries(plugin-http-lifecycle-tests PRIVATE Qt6::Core Qt6::Network OBS::libobs CURL::libcurl plugin-support)
+  target_link_libraries(
+    plugin-http-lifecycle-tests
+    PRIVATE Qt6::Core Qt6::Network plugin-support OBS::libobs CURL::libcurl
+  )
   add_test(NAME plugin-http-lifecycle-tests COMMAND plugin-http-lifecycle-tests)
   set_tests_properties(plugin-http-lifecycle-tests PROPERTIES TIMEOUT 20)
 endif()
