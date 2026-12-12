@@ -1,6 +1,7 @@
 #include "http_client.hpp"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QThread>
 #include <atomic>
