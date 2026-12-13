@@ -17,11 +17,12 @@ StreamRoutes parseObsStreamRoutes(const QByteArray &json)
 {
 	StreamRoutes routes;
 	const auto services = QJsonDocument::fromJson(json).object()["services"].toArray();
-	for (const auto &entry : services) {
+	for (const auto entry : services) {
 		const auto service = entry.toObject();
 		if (!service["name"].toString().startsWith("Bilibili Live"))
 			continue;
-		for (const auto &item : service["servers"].toArray()) {
+		const auto servers = service["servers"].toArray();
+		for (const auto item : servers) {
 			const auto server = item.toObject();
 			const QUrl url(server["url"].toString(), QUrl::StrictMode);
 			if (!url.isValid() || url.host().isEmpty() ||
@@ -84,6 +85,8 @@ void measureDirectRoutes(QObject *context, StreamRoutes routes, std::function<vo
 	};
 	auto state = std::make_shared<State>();
 	state->routes = std::move(routes);
+	for (auto &route : state->routes)
+		route.latencyMs = -1;
 	state->remaining = state->routes.size();
 	auto finish = [job, state, complete = std::move(complete)] {
 		if (state->finished)

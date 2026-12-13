@@ -163,6 +163,12 @@ int main(int argc, char **argv)
 		       restored.ovpnProfile == profile && restored.ovpnUsername == settings.ovpnUsername &&
 		       restored.ovpnPassword == settings.ovpnPassword,
 	       "VPN encrypted roundtrip preserves credentials profile");
+	saved.close();
+	expect(saved.open(QIODevice::WriteOnly | QIODevice::Truncate), "open broken routing fixture");
+	saved.write("{");
+	saved.close();
+	expect(!Proxy::loadSettings(path, restored, error) && restored.apiEnabled() && restored.streamEnabled(),
+	       "unreadable proxy settings block both API and stream fallback");
 	std::cout << "Proxy tests: " << failures << " failure(s)\n";
 	return failures ? 1 : 0;
 }

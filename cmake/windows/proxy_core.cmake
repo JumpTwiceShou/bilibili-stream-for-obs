@@ -1,0 +1,26 @@
+# Both Windows variants ship the same public executable. Profiles are handled separately.
+set(_core_name "sing-box-1.14.3-windows-amd64")
+set(_core_root "${CMAKE_CURRENT_SOURCE_DIR}/.deps/personal-proxy")
+set(PERSONAL_PROXY_CORE "${_core_root}/${_core_name}" CACHE PATH "Verified public sing-box directory")
+if(NOT EXISTS "${PERSONAL_PROXY_CORE}/sing-box.exe" AND PERSONAL_PROXY_CORE STREQUAL "${_core_root}/${_core_name}")
+  set(_archive "${_core_root}/${_core_name}.zip")
+  set(_sha256 "d8b86ef58936dba9230ec6a57ffa4243933f3c14ef4809828b6c553440ed1518")
+  if(NOT EXISTS "${_archive}")
+    file(MAKE_DIRECTORY "${_core_root}")
+    file(DOWNLOAD "https://github.com/SagerNet/sing-box/releases/download/v1.14.3/${_core_name}.zip"
+      "${_archive}.part" EXPECTED_HASH "SHA256=${_sha256}" TLS_VERIFY ON TIMEOUT 180)
+    file(RENAME "${_archive}.part" "${_archive}")
+  endif()
+  file(SHA256 "${_archive}" _actual)
+  if(NOT _actual STREQUAL _sha256)
+    message(FATAL_ERROR "Invalid sing-box archive. Check ${_archive}.")
+  endif()
+  file(ARCHIVE_EXTRACT INPUT "${_archive}" DESTINATION "${_core_root}"
+    PATTERNS "${_core_name}/sing-box.exe" "${_core_name}/LICENSE")
+endif()
+file(SHA256 "${PERSONAL_PROXY_CORE}/sing-box.exe" _exe_sha256)
+file(SHA256 "${PERSONAL_PROXY_CORE}/LICENSE" _license_sha256)
+if(NOT _exe_sha256 STREQUAL "5c19bb3f8c12d4e85b3d47fe63123a7624b314b58dd7a8e32f51004f1c4d2faf"
+   OR NOT _license_sha256 STREQUAL "bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c")
+  message(FATAL_ERROR "Unexpected sing-box executable or license. Check PERSONAL_PROXY_CORE.")
+endif()

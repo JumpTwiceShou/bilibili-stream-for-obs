@@ -1,0 +1,409 @@
+name: Build Release Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        required: true
+        default: RelWithDebInfo
+        type: choice
+        options:
+          - RelWithDebInfo
+          - Release
+      publish_preview:
+        description: Publish a prerelease for this commit
+        required: true
+        default: false
+        type: boolean
+  push:
+    branches:
+      - 'release/**'
+    tags:
+      - '[0-9]*'
+      - 'v[0-9]*'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'task/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  metadata:
+    name: Release metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      product: ${{ steps.meta.outputs.product }}
+      configuration: ${{ steps.meta.outputs.configuration }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare build metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_CONFIGURATION: ${{ inputs.configuration }}
+        run: |
+          set -euo pipefail
+
+          artifact_name="$(jq -r '.name // empty' buildspec.json)"
+          version="$(jq -r '.version // empty' buildspec.json)"
+          product="$(jq -r '.displayName // .name // empty' buildspec.json)"
+          if [[ "$artifact_name" != "bilibili-stream-for-obs" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || -z "$product" || "$product" == *$'\n'* ]]; then
+            echo '::error::Invalid project metadata in buildspec.json.'
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [[ "$tag_version" != "$version" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match buildspec.json version $version."
+              exit 1
+            fi
+            configuration=RelWithDebInfo
+          elif [[ -n "$INPUT_CONFIGURATION" ]]; then
+            configuration="$INPUT_CONFIGURATION"
+          else
+            configuration=RelWithDebInfo
+          fi
+
+          {
+            echo "version=$version"
+            echo "artifact_name=$artifact_name"
+            echo "product=$product"
+            echo "configuration=$configuration"
+            echo "sha=${GITHUB_SHA:0:9}"
+          } >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 120
+    needs: metadata
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build plugin
+        uses: ./.github/actions/build-plugin
+        with:
+          target: x64
+          config: ${{ needs.metadata.outputs.configuration }}
+
+      - name: Package plugin
+        uses: ./.github/actions/package-plugin
+        with:
+          target: x64
+          config: ${{ needs.metadata.outputs.configuration }}
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./.github/scripts/Package-Windows-Installer.ps1 -Target x64 -Configuration '${{ needs.metadata.outputs.configuration }}'
+
+      - name: Test Windows upgrade and uninstall
+        shell: pwsh
+        run: ./.github/scripts/Test-Windows-Installer.ps1
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            release/*.zip
+            release/*-windows-x64-Installer.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS ${{ matrix.target }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    needs: metadata
+    env:
+      MACOS_SIGNING_APPLICATION_IDENTITY: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_APPLICATION_IDENTITY || '' }}
+      MACOS_SIGNING_INSTALLER_IDENTITY: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_INSTALLER_IDENTITY || '' }}
+      MACOS_SIGNING_CERT: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_CERT || '' }}
+      MACOS_SIGNING_CERT_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
+      MACOS_SIGNING_PROVISIONING_PROFILE: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
+      MACOS_NOTARIZATION_USERNAME: ${{ github.ref_type == 'tag' && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+      MACOS_NOTARIZATION_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - macos-universal
+          - macos-x86_64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        id: ccache
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: macos-${{ matrix.target }}-${{ needs.metadata.outputs.configuration }}-${{ github.sha }}
+          restore-keys: |
+            macos-${{ matrix.target }}-${{ needs.metadata.outputs.configuration }}-
+            macos-${{ matrix.target }}-
+
+      - name: Set up macOS codesigning
+        if: env.MACOS_SIGNING_APPLICATION_IDENTITY != '' && env.MACOS_SIGNING_INSTALLER_IDENTITY != '' && env.MACOS_SIGNING_CERT != ''
+        uses: ./.github/actions/setup-macos-codesigning
+        id: codesign
+        with:
+          codesignIdentity: ${{ env.MACOS_SIGNING_APPLICATION_IDENTITY }}
+          installerIdentity: ${{ env.MACOS_SIGNING_INSTALLER_IDENTITY }}
+          codesignCertificate: ${{ env.MACOS_SIGNING_CERT }}
+          certificatePassword: ${{ env.MACOS_SIGNING_CERT_PASSWORD }}
+          keychainPassword: ${{ env.MACOS_KEYCHAIN_PASSWORD }}
+          provisioningProfile: ${{ env.MACOS_SIGNING_PROVISIONING_PROFILE }}
+          notarizationUser: ${{ env.MACOS_NOTARIZATION_USERNAME }}
+          notarizationPassword: ${{ env.MACOS_NOTARIZATION_PASSWORD }}
+
+      - name: Build plugin
+        uses: ./.github/actions/build-plugin
+        with:
+          target: ${{ matrix.target }}
+          config: ${{ needs.metadata.outputs.configuration }}
+          codesign: ${{ steps.codesign.outputs.haveCodesignIdent == 'true' }}
+          codesignIdent: ${{ steps.codesign.outputs.codesignIdent }}
+          codesignTeam: ${{ steps.codesign.outputs.codesignTeam }}
+
+      - name: Package plugin
+        uses: ./.github/actions/package-plugin
+        with:
+          target: ${{ matrix.target }}
+          config: ${{ needs.metadata.outputs.configuration }}
+          package: true
+          codesign: ${{ steps.codesign.outputs.haveCodesignIdent == 'true' }}
+          notarize: ${{ steps.codesign.outputs.haveNotarizationUser == 'true' }}
+          codesignIdent: ${{ steps.codesign.outputs.codesignIdent }}
+          installerIdent: ${{ steps.codesign.outputs.installerIdent }}
+          codesignTeam: ${{ steps.codesign.outputs.codesignTeam }}
+          codesignUser: ${{ env.MACOS_NOTARIZATION_USERNAME }}
+          codesignPass: ${{ env.MACOS_NOTARIZATION_PASSWORD }}
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: release/${{ needs.metadata.outputs.artifact_name }}-${{ needs.metadata.outputs.version }}-${{ matrix.target }}.*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save ccache
+        uses: actions/cache/save@v4
+        if: github.event_name != 'pull_request' && steps.ccache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: macos-${{ matrix.target }}-${{ needs.metadata.outputs.configuration }}-${{ github.sha }}
+
+  ubuntu:
+    name: Ubuntu ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-22.04
+          - ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        id: ccache
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: linux-${{ matrix.os }}-x86_64-${{ needs.metadata.outputs.configuration }}-${{ github.sha }}
+          restore-keys: |
+            linux-${{ matrix.os }}-x86_64-${{ needs.metadata.outputs.configuration }}-
+            linux-${{ matrix.os }}-x86_64-
+
+      - name: Build plugin
+        uses: ./.github/actions/build-plugin
+        with:
+          target: x86_64
+          config: ${{ needs.metadata.outputs.configuration }}
+
+      - name: Package plugin
+        uses: ./.github/actions/package-plugin
+        with:
+          target: x86_64
+          config: ${{ needs.metadata.outputs.configuration }}
+          package: true
+
+      - name: Upload source tarball
+        if: matrix.os == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: release/*-source.tar.xz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Ubuntu packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-x86_64
+          path: |
+            release/*-x86_64-ubuntu-*.deb
+            release/*-x86_64-ubuntu-*.ddeb
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save ccache
+        uses: actions/cache/save@v4
+        if: github.event_name != 'pull_request' && steps.ccache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: linux-${{ matrix.os }}-x86_64-${{ needs.metadata.outputs.configuration }}-${{ github.sha }}
+
+  flatpak:
+    name: Flatpak x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: metadata
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Prepare Flatpak runtimes
+        run: |
+          set -euo pipefail
+          cp -a /var/lib/flatpak "$RUNNER_TEMP/flatpak"
+          echo "FLATPAK_SYSTEM_DIR=$RUNNER_TEMP/flatpak" >> "$GITHUB_ENV"
+
+      - name: Build Flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@401fe28a8384095fc1531b9d320b292f0ee45adb
+        with:
+          manifest-path: com.obsproject.Studio.Plugin.BilibiliStream.yaml
+          bundle: ${{ needs.metadata.outputs.artifact_name }}-${{ needs.metadata.outputs.version }}-flatpak-x86_64.flatpak
+          branch: stable
+          arch: x86_64
+          upload-artifact: false
+
+      - name: Upload Flatpak package
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-x86_64
+          path: ${{ needs.metadata.outputs.artifact_name }}-${{ needs.metadata.outputs.version }}-flatpak-x86_64.flatpak
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Prepare release
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_preview && github.ref == 'refs/heads/main')
+    needs:
+      - metadata
+      - windows
+      - macos
+      - ubuntu
+      - flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          find artifacts -type f -exec cp -t release-assets {} +
+
+          expected=(
+            '*.zip'
+            '*-windows-x64-Installer.exe'
+            '*-macos-universal.pkg'
+            '*-macos-x86_64.pkg'
+            '*-ubuntu-22.04.deb'
+            '*-ubuntu-24.04.deb'
+            '*-ubuntu-22.04-dbgsym.ddeb'
+            '*-ubuntu-24.04-dbgsym.ddeb'
+            '*-source.tar.xz'
+            '*.flatpak'
+          )
+          for pattern in "${expected[@]}"; do
+            if ! compgen -G "release-assets/${pattern}" > /dev/null; then
+              echo "::error::Missing release asset matching ${pattern}"
+              exit 1
+            fi
+          done
+          find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum *) > CHECKSUMS.txt
+          cat CHECKSUMS.txt
+
+      - name: Create a version draft or an explicitly requested preview
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PRODUCT: ${{ needs.metadata.outputs.product }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::A release or draft already exists for $TAG. Leaving its assets intact."
+              exit 1
+            fi
+            gh release create "$TAG" release-assets/* CHECKSUMS.txt \
+              --verify-tag --draft --title "$PRODUCT $TAG" --notes-file CHECKSUMS.txt
+          else
+            gh release create "autobuild-${GITHUB_SHA:0:12}" release-assets/* CHECKSUMS.txt \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$PRODUCT preview ${GITHUB_SHA:0:12}" --notes-file CHECKSUMS.txt
+          fi

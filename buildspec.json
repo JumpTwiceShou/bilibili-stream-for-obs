@@ -33,12 +33,12 @@
     },
     "platformConfig": {
         "macos": {
-            "bundleId": "com.example.plugintemplate-for-obs"
+            "bundleId": "com.obsproject.Studio.Plugin.BilibiliStream"
         }
     },
     "name": "bilibili-stream-for-obs",
     "displayName": "BILIBILI Stream for OBS",
-    "version": "1.3.5",
+    "version": "1.3.6",
     "author": "Community Maintainers",
     "website": "https://github.com/JumpTwiceShou/bilibili-stream-for-obs",
     "email": "None"

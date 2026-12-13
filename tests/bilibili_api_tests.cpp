@@ -315,13 +315,30 @@ int main(int argc, char **argv)
 	      "one room snapshot supplies both live status and category for a matched room");
 	for (const auto *body : {
 		     R"({"code":0,"data":{"by_room_ids":{"42":{"room_id":42,"area_id":86}}}})",
-		     R"({"code":0,"data":{"by_room_ids":{"42":{"room_id":42,"area_id":86,"live_status":3}}}})",
-		     R"({"code":0,"data":{"by_room_ids":{"43":{"room_id":43,"area_id":86,"live_status":0}}}})"}) {
+		     R"({"code":0,"data":{"by_room_ids":{"42":{"room_id":42,"area_id":86,"live_status":3}}}})"}) {
 		reset({reply(body)});
 		check(Api::getCurrentRoomInfo(config, roomInfo, message) && roomInfo.live_status < 0 &&
 			      roomInfo.area_id == 86,
-		      "missing, invalid or other-room status requires a separate status lookup");
+		      "unknown status does not discard a matching room category");
 	}
+	for (const auto *body : {
+		     R"({"code":0,"data":{"by_room_ids":{"43":{"room_id":43,"area_id":86,"live_status":0}}}})",
+		     R"({"code":0,"data":{"by_room_ids":{"42":{"room_id":43,"area_id":86}}}})",
+		     R"({"code":0,"data":{"by_room_ids":{"42":{"room_id":42,"uid":"43","area_id":86}}}})"}) {
+		reset({reply(body)});
+		check(!Api::getCurrentRoomInfo(config, roomInfo, message), "reject unrelated room or owner");
+	}
+	reset({reply(R"({"code":0,"data":{"by_room_ids":{"4000000001":{"room_id":4000000001,"short_id":42,"uid":"42","area_id":86,"live_status":1}}}})")});
+	check(Api::getCurrentRoomInfo(config, roomInfo, message) && roomInfo.live_status == 1 &&
+		      roomInfo.room_id == "4000000001",
+	      "an explicit short ID maps to a matching long room ID");
+	std::string largeId, loginCsrf;
+	reset({reply(R"({"code":0,"data":{"roomid":4000000001,"liveStatus":0}})")});
+	check(Api::getLiveStatus(config, live, message, &largeId) && largeId == "4000000001",
+	      "status lookup retains a room ID above INT_MAX");
+	reset({reply(R"({"code":0,"data":{"room_id":"4000000002"}})")});
+	check(Api::getRoomIdAndCsrf(config.cookies, largeId, loginCsrf, message) && largeId == "4000000002",
+	      "dedicated room lookup retains a long string ID");
 
 	Bili::Config account = config;
 	account.login_status = true;
@@ -341,8 +358,12 @@ int main(int argc, char **argv)
 	      "saved login enables the start button without any API call");
 	auto mismatched = restored;
 	mismatched.cookies = nextCookies;
+	mismatched.last_rtmp_key = "stale-key";
+	mismatched.managed_session = true;
 	check(!Core::restoreSavedAccount(mismatched) && !mismatched.login_status && !mismatched.cookies.empty(),
 	      "a mismatched cached account requires a refresh without discarding the cookie");
+	check(!mismatched.managed_session && mismatched.room_id.empty() && mismatched.last_rtmp_key.empty(),
+	      "a mismatched login cannot stop the previous room or reuse its stream key");
 	auto missingRoom = restored;
 	missingRoom.room_id = "0";
 	check(!Core::restoreSavedAccount(missingRoom) && !missingRoom.login_status && requests.empty(),
@@ -415,6 +436,8 @@ int main(int argc, char **argv)
 	check(state.requestSucceeded && !state.loggedIn && state.config.last_rtmp_key.empty() &&
 		      state.config.room_id.empty(),
 	      "explicit unauthenticated API status expires account data instead of retaining a stale login");
+	check(!Core::restoreSavedAccount(state.config) && !state.config.managed_session,
+	      "restarting OBS with an expired sign-in cannot restore session ownership");
 	const auto afterExpiry = Core::prepareAccountLogin(state.config, complete);
 	check(afterExpiry.selected_rtmp_address == account.selected_rtmp_address && afterExpiry.last_rtmp_key.empty(),
 	      "same-account login after expiry retains only the public route preference");

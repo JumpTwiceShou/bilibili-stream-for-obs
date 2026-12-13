@@ -47,7 +47,7 @@ function Build {
     Push-Location -Stack BuildTemp
     Ensure-Location $ProjectRoot
 
-    $CmakeArgs = @('--preset', "windows-ci-${Target}")
+    $CmakeArgs = @('--preset', "windows-ci-${Target}", '-DBILIBILI_PERSONAL_BUILD=OFF')
     $CmakeBuildArgs = @('--build')
     $CmakeInstallArgs = @()
 
@@ -75,6 +75,21 @@ function Build {
 
     Log-Group "Building ${ProductName}..."
     Invoke-External cmake @CmakeBuildArgs
+
+    Log-Group "Testing Windows $Target..."
+    $Dependencies = (Get-Content -LiteralPath 'buildspec.json' -Raw | ConvertFrom-Json).dependencies
+    $Qt = "$ProjectRoot/.deps/obs-deps-qt6-$($Dependencies.qt6.version)-$Target"
+    $Prebuilt = "$ProjectRoot/.deps/obs-deps-$($Dependencies.prebuilt.version)-$Target"
+    $env:Path = "$Qt/bin;$Prebuilt/bin;$ProjectRoot/.deps/bin/64bit;$env:Path"
+    $env:QT_PLUGIN_PATH = "$Qt/plugins"
+    $env:QT_QPA_PLATFORM = 'minimal'
+    Invoke-External ctest --test-dir "build_$Target" -C $Configuration --output-on-failure --no-tests=error
+    $Identity = Get-Content -LiteralPath "build_$Target/build_identity.hpp" -Raw
+    $Commit = git rev-parse --short=12 HEAD
+    if (!$Commit -or !$Identity.Contains("BILIBILI_BUILD_COMMIT `"$Commit`"") -or
+        !$Identity.Contains('BILIBILI_BUILD_PRIVATE_PRESETS "no"')) {
+        throw "The plugin must be built from the checked-out commit without private presets."
+    }
 
     Log-Group "Installing ${ProductName}..."
     Invoke-External cmake @CmakeInstallArgs

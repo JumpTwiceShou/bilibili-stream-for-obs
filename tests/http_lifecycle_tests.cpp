@@ -1,6 +1,7 @@
 #include "http_client.hpp"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QThread>
 #include <atomic>
@@ -31,7 +32,20 @@ bool waitFor(const std::function<bool()> &condition, int timeout)
 int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
+	// A direct request must ignore both scheme-specific and fallback environment proxies.
+	QTcpServer ambient;
+	ambient.setProxy(QNetworkProxy::NoProxy);
+	check(ambient.listen(QHostAddress::LocalHost), "start local environment proxy fixture");
+	const auto proxyUrl = QByteArray("http://127.0.0.1:") + QByteArray::number(ambient.serverPort());
+	for (const auto *key : {"no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY", "https_proxy", "HTTPS_PROXY"})
+		qunsetenv(key);
 	for (int cycle = 0; cycle < 3; ++cycle) {
+		if (cycle == 1)
+			qputenv("HTTPS_PROXY", proxyUrl);
+		if (cycle == 2) {
+			qunsetenv("HTTPS_PROXY");
+			qputenv("ALL_PROXY", proxyUrl);
+		}
 		QTcpServer stalled;
 		stalled.setProxy(QNetworkProxy::NoProxy);
 		check(stalled.listen(QHostAddress::LocalHost), "start local stalled transport fixture");
@@ -47,6 +61,7 @@ int main(int argc, char **argv)
 		      }),
 		      "start an HTTPS request whose peer never completes TLS");
 		check(waitFor([&] { return stalled.hasPendingConnections(); }, 3000), "request reaches stalled peer");
+		check(!ambient.hasPendingConnections(), "direct requests ignore environment proxies");
 		for (int i = 0; i < 40; ++i)
 			Http::HttpClient::enqueue([&] { ++queuedExecuted; });
 		QElapsedTimer shutdown;

@@ -66,6 +66,7 @@ runs:
         if [[ '${{ inputs.codesign }}' == 'true' ]] package_args+=(--codesign)
         if [[ '${{ inputs.notarize }}' == 'true' ]] package_args+=(--notarize)
         if [[ '${{ inputs.package }}' == 'true' ]] package_args+=(--package)
+        if [[ '${{ inputs.target }}' != 'macos-universal' ]] package_args+=(--target '${{ inputs.target }}')
 
         .github/scripts/package-macos ${package_args}
 
@@ -75,9 +76,8 @@ runs:
       run: |
         : Install Dependencies 🛍️
         echo ::group::Install Dependencies
-        eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-        echo "/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin" >> $GITHUB_PATH
-        brew install --quiet zsh
+        sudo apt-get update
+        sudo apt-get install -y zsh
         echo ::endgroup::
 
     - name: Run Ubuntu Packaging
@@ -90,7 +90,7 @@ runs:
           --target ${{ inputs.target }}-${{ matrix.os }}
           --config ${{ inputs.config }}
         )
-        if (( ${+RUNNER_DEBUG} )) build_args+=(--debug)
+        if (( ${+RUNNER_DEBUG} )) package_args+=(--debug)
 
         if [[ '${{ inputs.package }}' == 'true' ]] package_args+=(--package)
 

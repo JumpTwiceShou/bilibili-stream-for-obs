@@ -152,13 +152,14 @@ ${_usage_host:-}"
 
   log_group "Creating source tarball for ${product_name}..."
   pushd ${project_root}
-  sudo cmake --build build_${target%%-*} --config ${config} -t package_source ${cmake_args} -v
+  git archive --format=tar --prefix="${product_name}-${product_version}/" HEAD \
+    | xz -T0 > "${project_root}/release/${product_name}-${product_version}-source.tar.xz"
   popd
 
   if (( package )) {
     log_group "Packaging ${product_name}..."
     pushd ${project_root}
-    sudo cmake --build build_${target%%-*} --config ${config} -t package ${cmake_args} -v
+    cmake --build build_${target%%-*} --config ${config} -t package ${cmake_args} -v
     cd release
     pwd
     ls
@@ -166,7 +167,7 @@ ${_usage_host:-}"
           if [[ ${file} == *.deb || ${file} == *.ddeb ]]; then
             new_name=${file//${CPUTYPE}-linux-gnu/${target}}
             log_info "Renaming ${file} to ${new_name}"
-            sudo mv ${file} ${new_name}
+            mv ${file} ${new_name}
           fi
     done
     cd ..

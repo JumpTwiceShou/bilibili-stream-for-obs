@@ -4,6 +4,12 @@ This is an OBS Studio plugin for Bilibili live streaming. It supports QR-code lo
 
 The first public release of this repository is `1.0.0`. The basic workflow follows [Zarosmm/obs-bilibili-stream](https://github.com/Zarosmm/obs-bilibili-stream), with additional behavior inspired by [lanyangyin/OBSscripts-bilibili-live](https://github.com/lanyangyin/OBSscripts-bilibili-live).
 
+## Changes in 1.3.6
+
+Windows users can choose the installer or ZIP. Both support the OBS 33 plugin layout and the earlier DLL location. Thanks to [@OldGodShen](https://github.com/OldGodShen) for the layout, installer and cross-platform builds in [PR #1](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/pull/1).
+
+Upgrades keep existing login and proxy settings. On Windows, proxy settings appear after a stream-start error mentions both IP and follower count. Previously unlocked or configured installations keep the menu entry. Direct requests ignore environment proxies. If a configured proxy is unavailable, the plugin blocks the affected requests.
+
 ## Changes in 1.3.5
 
 - Restore the saved Bilibili account and room at OBS startup so the start action is available immediately.
@@ -19,7 +25,6 @@ The first public release of this repository is `1.0.0`. The basic workflow follo
 - Updated QR login, clearer room status and account isolation.
 - Stream route recommendations, copy actions and one-click OBS configuration.
 - Room update retries, build identification and request cancellation improvements.
-- A mysterious solution for certain cases where OBS streaming is prohibited.
 
 ## 1.3.0 withdrawn
 
@@ -30,7 +35,6 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
 - Updated QR login, clearer room status and account isolation.
 - Stream route recommendations, copy actions and one-click OBS configuration.
 - Room update retries, build identification and request cancellation improvements.
-- A mysterious solution for certain cases where OBS streaming is prohibited.
 
 ## Changes in 1.2.0
 
@@ -50,28 +54,31 @@ Version 1.3.0 has been withdrawn because completion of face verification could n
 
 ### Windows
 
-1. Download the Windows x64 ZIP from the [latest release](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest).
-2. Extract the archive.
-3. Move the extracted `bilibili-stream-for-obs` folder into:
+1. Close OBS. Download and run `*-windows-x64-Installer.exe` from the [latest release](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest).
+2. Confirm the plugin directory in the setup wizard. The default is:
 
    ```text
-   C:\ProgramData\obs-studio\plugins
+   C:\ProgramData\obs-studio\plugins\bilibili-stream-for-obs
    ```
 
-4. Verify the structure:
+3. For portable OBS 33 or later, change the destination to `plugins\bilibili-stream-for-obs` under the OBS installation directory.
+4. Start OBS Studio after installation. Uninstall from Windows Apps & Features or by running `uninstall.exe` in the plugin directory.
+
+The ZIP remains available for manual installation. Place the extracted `bilibili-stream-for-obs` folder under the OBS plugin directory and verify the structure:
 
    ```text
    C:\ProgramData\obs-studio\plugins\
    └── bilibili-stream-for-obs\
-       ├── bin\
-       │   └── 64bit\
-       │       └── bilibili-stream-for-obs.dll
+       ├── bilibili-stream-for-obs.dll
+       ├── bin\64bit\bilibili-stream-for-obs.dll
        └── data\
-           └── locale\
-               └── (locale .ini files)
+           ├── locale\
+           └── proxy\
    ```
 
-5. Restart OBS Studio. The plugin is loaded when the `Bilibili直播` menu appears.
+Keep the whole folder. OBS 33 and later prefer the root DLL and skip its identical legacy copy. Older OBS versions use `bin\64bit`. See the [OBS plugin layout guide](https://obsproject.com/kb/legacy-plugin-developer-info).
+
+Restart OBS Studio. The plugin is loaded when the `Bilibili直播` menu appears.
 
 Scan the QR code in the plugin window with the Bilibili mobile app. The plugin retries the start after Bilibili confirms verification. If the livestream version lookup times out, use the manual retry button in the same window. Other security challenges can be completed in Bilibili Live Center.
 
@@ -127,6 +134,10 @@ cmake --preset windows-ci-x64
 cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
+
+Windows builds fetch and verify the public [sing-box 1.14.3](https://github.com/SagerNet/sing-box/releases/tag/v1.14.3) binary and license. No personal profiles are required. Other platform packages do not include a proxy runtime.
+
+GitHub Actions builds Windows x64, macOS, Ubuntu and Flatpak packages for pull requests, `release/**` branches, version tags and manual runs. Version tags create a draft with `CHECKSUMS.txt`. A manual run on `main` can explicitly publish a preview for one commit.
 
 ## License
 

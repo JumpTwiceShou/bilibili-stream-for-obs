@@ -27,9 +27,8 @@
 !README_en.md
 !CHANGELOG.md
 !RELEASE-*.md
-
-# The current GitHub token does not have workflow scope.
-/.github/workflows/
+!com.obsproject.Studio.Plugin.BilibiliStream.metainfo.xml
+!com.obsproject.Studio.Plugin.BilibiliStream.yaml
 
 # Exclude lock files
 *.lock.json
