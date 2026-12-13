@@ -531,6 +531,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: autobuild
           TITLE: ${{ needs.metadata.outputs.product }} AutoBuild
         run: |
