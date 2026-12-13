@@ -129,7 +129,7 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
-GitHub Actions builds Windows x64, macOS Universal, macOS x86_64, Ubuntu 22.04/24.04, and Flatpak x86_64 packages on pushes to `main`, manual runs, and version tags. Version tags create a draft release after every platform succeeds, containing the Windows Setup and ZIP, both macOS PKGs, Ubuntu DEBs and debug-symbol packages, the Flatpak bundle, the source archive, and `CHECKSUMS.txt`.
+GitHub Actions builds Windows x64, macOS Universal, macOS x86_64, Ubuntu 22.04/24.04, and Flatpak x86_64 packages on pushes to `main`, manual runs, and version tags. Every successful `main` build updates a rolling prerelease under the fixed `autobuild` tag; manual runs can also publish the rolling build. Version tags create separate draft releases containing the Windows Setup and ZIP, both macOS PKGs, Ubuntu DEBs and debug-symbol packages, the Flatpak bundle, the source archive, and `CHECKSUMS.txt`.
 
 ## License
 

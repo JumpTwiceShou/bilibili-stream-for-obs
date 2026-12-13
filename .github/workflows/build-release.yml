@@ -11,6 +11,11 @@ on:
         options:
           - RelWithDebInfo
           - Release
+      publish_rolling:
+        description: Publish or update the AutoBuild prerelease
+        required: true
+        default: false
+        type: boolean
   push:
     branches:
       - main
@@ -451,3 +456,110 @@ jobs:
             --title "${{ needs.metadata.outputs.product }} $TAG" \
             --notes-file CHECKSUMS.txt \
             --target "$GITHUB_SHA"
+
+  rolling-release:
+    name: Rolling AutoBuild prerelease
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_rolling && github.ref == 'refs/heads/main')
+    needs:
+      - metadata
+      - windows
+      - macos
+      - ubuntu
+      - flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          find artifacts -type f -exec cp -t release-assets {} +
+
+          expected=(
+            '*.zip'
+            '*-windows-x64-Installer.exe'
+            '*-macos-universal.pkg'
+            '*-macos-x86_64.pkg'
+            '*-ubuntu-22.04.deb'
+            '*-ubuntu-24.04.deb'
+            '*-ubuntu-22.04-dbgsym.ddeb'
+            '*-ubuntu-24.04-dbgsym.ddeb'
+            '*-source.tar.xz'
+            '*.flatpak'
+          )
+          for pattern in "${expected[@]}"; do
+            if ! compgen -G "release-assets/${pattern}" > /dev/null; then
+              echo "::error::Missing release asset matching ${pattern}"
+              exit 1
+            fi
+          done
+
+      - name: Generate checksums and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '### Checksums'
+            echo
+            for file in release-assets/*; do
+              printf '    %s: %s\n' "$(basename "$file")" "$(sha256sum "$file" | cut -d' ' -f1)"
+            done
+          } > CHECKSUMS.txt
+
+          {
+            echo "## ${{ needs.metadata.outputs.product }} AutoBuild"
+            echo
+            echo "- Version: \`${{ needs.metadata.outputs.version }}\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Built at: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            cat CHECKSUMS.txt
+          } > ROLLING-NOTES.txt
+          cat ROLLING-NOTES.txt
+
+      - name: Create or update AutoBuild prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: autobuild
+          TITLE: ${{ needs.metadata.outputs.product }} AutoBuild
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            is_prerelease="$(gh release view "$TAG" --json isPrerelease --jq '.isPrerelease')"
+            if [[ "$is_prerelease" != "true" ]]; then
+              echo "::error::Release $TAG exists but is not a prerelease; refusing to modify it."
+              exit 1
+            fi
+
+            gh release upload "$TAG" release-assets/* CHECKSUMS.txt --clobber
+            gh release edit "$TAG" --prerelease --title "$TITLE" --notes-file ROLLING-NOTES.txt
+          else
+            gh release create "$TAG" release-assets/* CHECKSUMS.txt \
+              --prerelease \
+              --title "$TITLE" \
+              --notes-file ROLLING-NOTES.txt \
+              --target "$GITHUB_SHA"
+          fi
+
+          keep_file="$(mktemp)"
+          find release-assets -maxdepth 1 -type f -printf '%f\n' | sort > "$keep_file"
+          echo 'CHECKSUMS.txt' >> "$keep_file"
+          sort -o "$keep_file" "$keep_file"
+
+          while IFS= read -r asset; do
+            if ! grep -Fqx "$asset" "$keep_file"; then
+              gh release delete-asset "$TAG" "$asset" --yes
+            fi
+          done < <(gh release view "$TAG" --json assets --jq '.assets[].name')

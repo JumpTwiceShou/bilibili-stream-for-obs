@@ -139,7 +139,7 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
-GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建 Windows x64、macOS Universal、macOS x86_64、Ubuntu 22.04/24.04 和 Flatpak x86_64 版本。版本标签会在所有平台成功后生成草稿 Release，包含 Windows Setup、Windows ZIP、两个 macOS PKG、Ubuntu DEB 与调试符号包、Flatpak、源码包以及 `CHECKSUMS.txt`。
+GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建 Windows x64、macOS Universal、macOS x86_64、Ubuntu 22.04/24.04 和 Flatpak x86_64 版本。每次 `main` 构建成功后都会自动更新固定标签 `autobuild` 的预发布包；手动运行也可以选择发布一次 AutoBuild。版本标签会在所有平台成功后生成独立草稿 Release，包含 Windows Setup、Windows ZIP、两个 macOS PKG、Ubuntu DEB 与调试符号包、Flatpak、源码包以及 `CHECKSUMS.txt`。
 
 ## 致谢与参考
 
