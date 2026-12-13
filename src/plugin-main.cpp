@@ -118,6 +118,7 @@ StartAttempt startFromCurrentRoom(Bili::Config config, bool checkAlreadyLive)
 		result.message = "未能读取当前直播间分区，无法开播，请先更新直播间信息";
 		return result;
 	}
+	result.config.room_id = roomInfo.room_id;
 	result.config.area_id = roomInfo.area_id;
 	result.config.part_id = roomInfo.part_id;
 	return startLive(std::move(result.config));
@@ -228,7 +229,7 @@ private:
 	void handleFrontendEvent(enum obs_frontend_event event);
 	void beginObsStart();
 	void unlockProxyForError(const std::string &message);
-	void updateProxyVisibility();
+	void updateProxyVisibility(bool persist = true);
 	void requestManagedStop();
 	void attemptManagedStop();
 	void finishManagedStop(const StopSyncResult &result);
@@ -237,6 +238,7 @@ private:
 	void validateNewLogin(const std::string &cookies);
 	void updateLoginStatus();
 	void setControlsBusy(bool busy);
+	void setStopBusy(bool busy);
 	void setLiveState(bool isLive);
 	void saveConfig(bool notifyFailure = false);
 	void applyProxyRouting();
@@ -286,7 +288,7 @@ BilibiliStreamPlugin::BilibiliStreamPlugin(QMainWindow *parent)
 	: QObject(nullptr),
 	  m_menu(new UI::MenuManager(parent->menuBar(), this))
 {
-	m_config.load();
+	const bool configLoaded = m_config.load();
 	m_restoredLogin = Core::restoreSavedAccount(m_config.config());
 	char *proxyPath = obs_module_config_path("proxy.json");
 	char *corePath = obs_module_file("proxy/sing-box.exe");
@@ -331,7 +333,7 @@ BilibiliStreamPlugin::BilibiliStreamPlugin(QMainWindow *parent)
 	connect(m_menu, &UI::MenuManager::proxySettingsClicked, this, &BilibiliStreamPlugin::onProxySettings);
 	connect(m_menu, &UI::MenuManager::syncSettingsClicked, this, &BilibiliStreamPlugin::onSyncSettings);
 	connect(m_menu, &UI::MenuManager::streamRoutesClicked, this, &BilibiliStreamPlugin::onStreamRoutes);
-	updateProxyVisibility();
+	updateProxyVisibility(configLoaded);
 	if (auto *button = parent->findChild<QPushButton *>("streamButton")) {
 		new UI::NativeStartFilter(
 			button, [this] { return m_config.config().sync_obs_start && !obs_frontend_streaming_active(); },
@@ -458,8 +460,7 @@ void BilibiliStreamPlugin::requestManagedStop()
 	if (m_stopSyncInFlight || !m_config.config().managed_session)
 		return;
 	m_startObsAfterPrepare = false;
-	m_stopSyncInFlight = true;
-	setControlsBusy(true);
+	setStopBusy(true);
 	m_stopAttempts = 0;
 	m_stopReconnects = 0;
 	m_stopElapsed.start();
@@ -472,8 +473,7 @@ void BilibiliStreamPlugin::attemptManagedStop()
 		return;
 	const bool recoveryExhausted = m_stopReconnects >= 3 && !m_proxy->starting() && !m_proxy->endpoint().ready();
 	if (m_stopElapsed.elapsed() > 180000 || m_stopAttempts >= 3 || recoveryExhausted) {
-		m_stopSyncInFlight = false;
-		setControlsBusy(false);
+		setStopBusy(false);
 		UI::DialogFactory::message(UI::text("Sync.StopFailed"), UI::text("Dialog.StopFailed"));
 		return;
 	}
@@ -492,8 +492,7 @@ void BilibiliStreamPlugin::attemptManagedStop()
 		    const auto result = synchronizeManagedStop(config);
 		    postToUi(alive, [this, result] { finishManagedStop(result); });
 	    })) {
-		m_stopSyncInFlight = false;
-		setControlsBusy(false);
+		setStopBusy(false);
 		UI::DialogFactory::message(UI::text("Sync.StopFailed"), UI::text("Dialog.StopFailed"));
 	}
 }
@@ -503,8 +502,7 @@ void BilibiliStreamPlugin::finishManagedStop(const StopSyncResult &result)
 	if (result.liveStatusKnown)
 		setLiveState(result.isLive);
 	if (!result.shouldStop || result.stopped) {
-		m_stopSyncInFlight = false;
-		setControlsBusy(false);
+		setStopBusy(false);
 		m_stopRetry.stop();
 		if (!obs_frontend_streaming_active()) {
 			m_directService.restore();
@@ -627,6 +625,13 @@ void BilibiliStreamPlugin::updateLoginStatus()
 	m_menu->actions().loginStatus->setChecked(config.login_status);
 }
 
+void BilibiliStreamPlugin::setStopBusy(bool busy)
+{
+	// Native OBS stop events can overlap an outstanding UI operation.
+	m_stopSyncInFlight = busy;
+	setControlsBusy(m_operationInFlight);
+}
+
 void BilibiliStreamPlugin::setControlsBusy(bool busy)
 {
 	m_operationInFlight = busy;
@@ -645,7 +650,7 @@ void BilibiliStreamPlugin::setControlsBusy(bool busy)
 
 void BilibiliStreamPlugin::onLogout()
 {
-	if (m_operationInFlight)
+	if (m_operationInFlight || m_stopSyncInFlight)
 		return;
 	const Bili::Config previousConfig = m_config.config();
 	if (previousConfig.cookies.empty())
@@ -710,7 +715,7 @@ void BilibiliStreamPlugin::onOpenRoom()
 
 void BilibiliStreamPlugin::onScanQrcode()
 {
-	if (m_operationInFlight)
+	if (m_operationInFlight || m_stopSyncInFlight)
 		return;
 	setControlsBusy(true);
 	const std::string cookies = m_config.config().cookies;
@@ -882,12 +887,15 @@ void BilibiliStreamPlugin::handleStartAttempt(StartAttempt result)
 		return;
 	}
 	if (result.started) {
-		result.config.proxy_unlocked |= m_config.config().proxy_unlocked;
-		result.config.last_rtmp_address = result.rtmpAddress;
-		result.config.last_rtmp_key = result.rtmpCode;
-		result.config.selected_rtmp_address = result.selectedAddress;
-		m_config.config() = result.config;
-		m_config.config().managed_session = true;
+		auto &current = m_config.config();
+		if (m_shuttingDown || m_stopSyncInFlight || !current.managed_session ||
+		    current.last_rtmp_key != result.rtmpCode || current.room_id != result.config.room_id) {
+			m_startObsAfterPrepare = false;
+			m_routesFresh = false;
+			setControlsBusy(false);
+			return;
+		}
+		current.selected_rtmp_address = result.selectedAddress;
 		setLiveState(true);
 		saveConfig(true);
 		if (m_proxySettings.streamEnabled()) {
@@ -1167,7 +1175,7 @@ void BilibiliStreamPlugin::handleFaceAuthRequired(const Bili::Config &config, co
 
 void BilibiliStreamPlugin::onUpdateRoomInfo()
 {
-	if (m_operationInFlight || !m_config.config().login_status)
+	if (m_operationInFlight || m_stopSyncInFlight || !m_config.config().login_status)
 		return;
 	const Bili::Config config = m_config.config();
 	if (config.room_id.empty()) {
@@ -1214,7 +1222,13 @@ void BilibiliStreamPlugin::applyRoomChanges(const UI::RoomChanges &changes, UI::
 				    return;
 			    }
 			    if (result.titleUpdated || result.areaUpdated) {
-				    m_config.config() = result.config;
+				    auto &current = m_config.config();
+				    if (result.titleUpdated)
+					    current.title = result.config.title;
+				    if (result.areaUpdated) {
+					    current.area_id = result.config.area_id;
+					    current.part_id = result.config.part_id;
+				    }
 				    if (!m_config.save())
 					    appendMessage(result.message, UI::text("Config.SaveFailed").toStdString());
 			    }
@@ -1279,12 +1293,13 @@ void BilibiliStreamPlugin::onProxySettings()
 		});
 }
 
-void BilibiliStreamPlugin::updateProxyVisibility()
+void BilibiliStreamPlugin::updateProxyVisibility(bool persist)
 {
 	if (!m_config.config().proxy_unlocked &&
 	    (m_proxySettings.enabled || !m_proxySettings.uri.isEmpty() || !m_proxySettings.ovpnProfile.isEmpty())) {
 		m_config.config().proxy_unlocked = true;
-		saveConfig(false);
+		if (persist)
+			saveConfig(false);
 	}
 	m_menu->actions().proxySettings->setVisible(m_config.config().proxy_unlocked);
 }

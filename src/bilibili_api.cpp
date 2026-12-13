@@ -4,6 +4,7 @@
 #include "http_client.hpp"
 #include "md5.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -24,6 +25,23 @@ static const std::vector<std::string> default_headers = {
 	"Sec-Fetch-Mode: cors",
 	"Sec-Fetch-Site: same-site",
 	std::string("User-Agent: ") + Core::browserUserAgent};
+
+// JSON numbers are doubles in json11. Decimal strings can also carry larger IDs without rounding.
+std::string decimalId(const json11::Json &value)
+{
+	if (value.is_number()) {
+		const auto n = value.number_value();
+		if (std::isfinite(n) && n >= 0 && n <= 9007199254740991.0 && std::floor(n) == n)
+			return std::to_string(static_cast<unsigned long long>(n));
+	} else if (value.is_string()) {
+		const auto &text = value.string_value();
+		unsigned long long id = 0;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), id);
+		if (error == std::errc() && end == text.data() + text.size())
+			return std::to_string(id);
+	}
+	return {};
+}
 
 bool requireSuccessfulResponse(const Http::HttpResponse &response, const char *action, std::string &message)
 {
@@ -276,16 +294,16 @@ bool BiliApi::getRoomIdAndCsrf(const std::string &cookies, std::string &room_id,
 		return false;
 	}
 
-	int parsedRoomId = 0;
-	if (!Core::jsonInteger(json["data"]["room_id"], parsedRoomId)) {
+	const auto parsedRoomId = decimalId(json["data"]["room_id"]);
+	if (parsedRoomId.empty()) {
 		message = "获取房间号失败: 返回的房间号无效";
 		return false;
 	}
-	if (parsedRoomId == 0) {
+	if (parsedRoomId == "0") {
 		message = "该账号尚未开通直播间，请先在 Bilibili 直播中心开通直播间后重试。";
 		return false;
 	}
-	room_id = std::to_string(parsedRoomId);
+	room_id = parsedRoomId;
 	csrf_token = Core::extractCookieValue(cookies, "bili_jct");
 	if (csrf_token.empty()) {
 		message = "无法从 Cookies 中提取登录校验信息";
@@ -296,7 +314,7 @@ bool BiliApi::getRoomIdAndCsrf(const std::string &cookies, std::string &room_id,
 
 bool BiliApi::getCurrentRoomInfo(const Config &config, RoomInfo &room_info, std::string &message, bool *loginRequired)
 {
-	room_info.live_status = -1;
+	room_info = {};
 	if (loginRequired)
 		*loginRequired = false;
 	if (config.room_id.empty()) {
@@ -318,37 +336,39 @@ bool BiliApi::getCurrentRoomInfo(const Config &config, RoomInfo &room_info, std:
 		return false;
 	}
 
-	json11::Json room_json = json["data"]["by_room_ids"][config.room_id];
+	const auto &rooms = json["data"]["by_room_ids"];
+	auto room_json = rooms[config.room_id];
 	if (room_json.is_null()) {
-		const auto &room_items = json["data"]["by_room_ids"].object_items();
-		if (!room_items.empty()) {
-			room_json = room_items.begin()->second;
+		for (const auto &[id, room] : rooms.object_items()) {
+			if (decimalId(room["short_id"]) == config.room_id && decimalId(room["room_id"]) == id) {
+				room_json = room;
+				break;
+			}
 		}
 	}
 
-	if (room_json.is_null()) {
-		message = "获取当前直播间信息失败: 返回数据为空";
+	const auto returnedRoomId = decimalId(room_json["room_id"]);
+	const bool shortMatch = decimalId(room_json["short_id"]) == config.room_id;
+	if (!room_json.is_object() || (!room_json["room_id"].is_null() &&
+	    (returnedRoomId.empty() || returnedRoomId == "0" ||
+	     (returnedRoomId != config.room_id && !shortMatch)))) {
+		message = "未找到与当前房间号匹配的直播间，请刷新直播间信息";
 		return false;
 	}
 	const auto &owner = room_json["uid"];
-	const double ownerId = owner.number_value();
-	if (!config.mid.empty() && owner.is_number() && std::isfinite(ownerId) && std::floor(ownerId) == ownerId &&
-	    ownerId > 0 && ownerId <= 9007199254740991.0 &&
-	    std::to_string(static_cast<long long>(ownerId)) != config.mid) {
+	if (!config.mid.empty() && !owner.is_null() && decimalId(owner) != config.mid) {
 		message = "保存的直播间与当前账号不一致，请刷新直播间信息";
 		return false;
 	}
 
-	room_info.room_id = config.room_id;
+	room_info.room_id = returnedRoomId.empty() ? config.room_id : returnedRoomId;
 	room_info.title = room_json["title"].string_value();
 	room_info.part_id = room_json["parent_area_id"].int_value();
 	room_info.area_id = room_json["area_id"].int_value();
 	room_info.parent_area_name = room_json["parent_area_name"].string_value();
 	room_info.area_name = room_json["area_name"].string_value();
-	int returnedRoomId = 0, status = -1;
-	if (Core::jsonInteger(room_json["room_id"], returnedRoomId, 1) &&
-	    std::to_string(returnedRoomId) == config.room_id &&
-	    Core::jsonInteger(room_json["live_status"], status) && status <= 2)
+	int status = -1;
+	if (!returnedRoomId.empty() && Core::jsonInteger(room_json["live_status"], status) && status <= 2)
 		room_info.live_status = status;
 
 	message = "获取当前直播间信息成功";
@@ -390,9 +410,11 @@ bool BiliApi::getLiveStatus(const Config &config, bool &is_live, std::string &me
 	}
 
 	is_live = status == 1;
-	int returnedRoomId = 0;
-	if (roomId && Core::jsonInteger(json["data"]["roomid"], returnedRoomId, 1))
-		*roomId = std::to_string(returnedRoomId);
+	if (roomId) {
+		const auto returnedRoomId = decimalId(json["data"]["roomid"]);
+		if (returnedRoomId != "0")
+			*roomId = returnedRoomId;
+	}
 	message = is_live ? "当前直播状态: 直播中" : "当前直播状态: 未开播";
 	obs_log(LOG_INFO, "%s", message.c_str());
 	return true;

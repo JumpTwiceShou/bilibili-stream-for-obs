@@ -32,11 +32,19 @@ std::string accountIdentity(const Bili::Config &config)
 
 bool restoreSavedAccount(Bili::Config &config)
 {
-	config.login_status = positiveId(config.mid) && positiveId(config.room_id) &&
-			      completeLoginCookies(config.cookies) &&
-			      config.mid == extractCookieValue(config.cookies, "DedeUserID");
-	if (config.login_status)
+	const auto cookieId = extractCookieValue(config.cookies, "DedeUserID");
+	const bool sameAccount = positiveId(config.mid) && config.mid == cookieId;
+	config.login_status = sameAccount && positiveId(config.room_id) && completeLoginCookies(config.cookies);
+	if (config.login_status) {
 		config.csrf_token = extractCookieValue(config.cookies, "bili_jct");
+	} else {
+		// A later OBS stop must not act on a room belonging to a different sign-in.
+		const bool expired = config.cookies.empty() && positiveId(config.mid);
+		clearRoomState(config, sameAccount || expired);
+		config.csrf_token.clear();
+		if (!sameAccount && !expired)
+			config.mid.clear();
+	}
 	return config.login_status;
 }
 

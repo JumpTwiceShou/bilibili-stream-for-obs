@@ -85,6 +85,8 @@ void measureDirectRoutes(QObject *context, StreamRoutes routes, std::function<vo
 	};
 	auto state = std::make_shared<State>();
 	state->routes = std::move(routes);
+	for (auto &route : state->routes)
+		route.latencyMs = -1;
 	state->remaining = state->routes.size();
 	auto finish = [job, state, complete = std::move(complete)] {
 		if (state->finished)

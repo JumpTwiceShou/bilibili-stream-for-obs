@@ -69,6 +69,7 @@ bool ConfigManager::loadSettings(obs_data_t *settings, bool legacyFormat, std::s
 bool ConfigManager::load()
 {
 	m_config = Bili::Config();
+	m_upgradingProtection = false;
 	char *configFile = getConfigPath();
 	if (!configFile) {
 		obs_log(LOG_ERROR, "OBS module configuration directory is unavailable");
@@ -78,6 +79,11 @@ bool ConfigManager::load()
 	bool legacyFormat = false;
 	char *legacyFile = nullptr;
 	obs_data_t *settings = obs_data_create_from_json_file(configFile);
+	if (!settings && QFileInfo::exists(QString::fromUtf8(configFile))) {
+		obs_log(LOG_WARNING, "Current configuration is unreadable. Ignoring legacy credentials.");
+		bfree(configFile);
+		return false;
+	}
 	if (!settings) {
 		legacyFile = getLegacyConfigPath();
 		if (legacyFile) {
@@ -93,7 +99,9 @@ bool ConfigManager::load()
 	}
 
 	const std::string storedCookies = obs_data_get_string(settings, "cookies_protected");
-	const bool needsProtectionUpgrade = usesNativeSecretProtection() && storedCookies.rfind("plain-v1:", 0) == 0;
+	const std::string storedStream = obs_data_get_string(settings, "stream_credentials_protected");
+	m_upgradingProtection = usesNativeSecretProtection() &&
+				(storedCookies.rfind("plain-v1:", 0) == 0 || storedStream.rfind("plain-v1:", 0) == 0);
 	std::string message;
 	const bool loaded = loadSettings(settings, legacyFormat, message);
 	obs_data_release(settings);
@@ -105,7 +113,7 @@ bool ConfigManager::load()
 		return false;
 	}
 
-	if (legacyFormat || needsProtectionUpgrade) {
+	if (legacyFormat || m_upgradingProtection) {
 		if (save()) {
 			if (legacyFormat) {
 				sanitizeLegacyConfig(legacyFile);
@@ -172,10 +180,12 @@ bool ConfigManager::save()
 	obs_data_set_bool(settings, "sync_obs_stop", m_config.sync_obs_stop);
 	obs_data_set_int(settings, "part_id", m_config.part_id);
 	obs_data_set_int(settings, "area_id", m_config.area_id);
-	const bool saved = obs_data_save_json_safe(settings, configFile, "tmp", "bak");
+	// Atomic replacement is still required, but the old file may hold reversible credentials.
+	const bool saved = obs_data_save_json_safe(settings, configFile, "tmp", m_upgradingProtection ? nullptr : "bak");
 	obs_data_release(settings);
 
 	if (saved) {
+		m_upgradingProtection = false;
 		QFile::setPermissions(configPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 	} else {
 		obs_log(LOG_ERROR, "Failed to save plugin configuration");
@@ -192,10 +202,12 @@ void ConfigManager::sanitizeLegacyConfig(const char *legacyPath)
 	if (!settings)
 		return;
 	obs_data_set_string(settings, "cookies", "");
+	obs_data_set_string(settings, "cookies_protected", "");
+	obs_data_set_string(settings, "stream_credentials_protected", "");
 	obs_data_set_string(settings, "csrf_token", "");
 	obs_data_set_string(settings, "rtmp_addr", "");
 	obs_data_set_string(settings, "rtmp_code", "");
-	if (!obs_data_save_json_safe(settings, legacyPath, "tmp", "bak")) {
+	if (!obs_data_save_json_safe(settings, legacyPath, "tmp", nullptr)) {
 		obs_log(LOG_WARNING,
 			"Could not redact the legacy plugin data file; remove it manually if it contains credentials");
 	}

@@ -168,6 +168,7 @@ bool loadSettings(const QString &path, Settings &settings, QString &error)
 		return true;
 	// Corrupt/unreadable saved routing must not silently become direct routing.
 	settings.enabled = true;
+	settings.stream = true;
 	error = QStringLiteral("代理设置无法读取或解密；已阻止直连，请重新保存代理设置。");
 	QFile file(path);
 	if (!file.open(QIODevice::ReadOnly) || file.size() > 2 * 1024 * 1024)

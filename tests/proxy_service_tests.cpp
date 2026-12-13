@@ -168,6 +168,16 @@ int main(int argc, char **argv)
 	while (!probed && wait.elapsed() < 1000)
 		QCoreApplication::processEvents();
 	check(probed, "measure direct TCP route without RTMP publish");
+	const auto closedPort = receiver.serverPort();
+	receiver.close();
+	bool measuredAgain = false;
+	Core::measureDirectRoutes(
+		&app, {{"stale", "rtmp://127.0.0.1:" + QString::number(closedPort) + "/live", 7}},
+		[&](Core::StreamRoutes result) { measuredAgain = result.size() == 1 && result[0].latencyMs < 0; }, 500);
+	wait.restart();
+	while (!measuredAgain && wait.elapsed() < 1500)
+		QCoreApplication::processEvents();
+	check(measuredAgain, "a failed probe cannot retain its old latency");
 	check(Core::applyObsStreamRoute("rtmp://selected.example/live", "fixture-stream-key", error),
 	      "one-click replaces OBS configuration");
 	auto *selectedSettings = obs_service_get_settings(current);
@@ -203,6 +213,45 @@ int main(int argc, char **argv)
 			      after.config().cookies == before.config().cookies &&
 			      after.config().selected_rtmp_address == before.config().selected_rtmp_address,
 		      "plugin reload/update preserves unlock, independent switches, login and selected stream route");
+		disk.close();
+		QFile legacy(dir.filePath("legacy.json"));
+		check(legacy.open(QIODevice::WriteOnly), "create legacy settings fixture");
+		legacy.write(R"({"mid":"41","cookies":"old-fixture","managed_session":true})");
+		legacy.close();
+		check(disk.open(QIODevice::WriteOnly | QIODevice::Truncate), "create corrupt current settings");
+		disk.write("{");
+		disk.close();
+		check(!after.load() && after.config().cookies.empty() && !after.config().managed_session,
+		      "a corrupt current file cannot revive a legacy account");
+		check(disk.open(QIODevice::ReadOnly) && disk.readAll() == "{", "failed load leaves current file intact");
+	}
+	{
+		QTemporaryDir migration;
+		QFile disk(migration.filePath("config.json"));
+		const auto stream = QByteArray(R"({"key":"test-migrate-key"})").toHex();
+		check(disk.open(QIODevice::WriteOnly), "open old stream credential fixture");
+		disk.write("{\"stream_credentials_protected\":\"plain-v1:" + stream + "\"}");
+		disk.close();
+		Core::ConfigManager upgraded(migration.path().toStdString());
+		check(upgraded.load() && upgraded.config().last_rtmp_key == "test-migrate-key",
+		      "upgrade old stream credentials without a saved cookie");
+		check(disk.open(QIODevice::ReadOnly) && !disk.readAll().contains("plain-v1:") &&
+			      !QFile::exists(disk.fileName() + ".bak"),
+		      "upgrading does not leave reversible credentials in the file or a backup");
+		disk.close();
+		check(upgraded.save() && QFile::exists(disk.fileName() + ".bak"), "later encrypted writes retain backups");
+	}
+	{
+		QTemporaryDir migration;
+		QFile legacy(migration.filePath("legacy.json"));
+		check(legacy.open(QIODevice::WriteOnly), "open legacy migration fixture");
+		legacy.write(R"({"cookies":"old-login-example"})");
+		legacy.close();
+		Core::ConfigManager upgraded(migration.path().toStdString());
+		check(upgraded.load() && upgraded.config().cookies == "old-login-example" &&
+			      legacy.open(QIODevice::ReadOnly) && !legacy.readAll().contains("old-login-example") &&
+			      !QFile::exists(legacy.fileName() + ".bak"),
+		      "legacy redaction does not generate a copy of the old login");
 	}
 	obs_frontend_set_streaming_service(nullptr);
 	obs_service_release(original);

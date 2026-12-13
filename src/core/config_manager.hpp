@@ -13,6 +13,7 @@ public:
 
 private:
 	Bili::Config m_config;
+	bool m_upgradingProtection = false;
 	std::string m_configDirectory;
 	char *getConfigPath() const;
 	char *getLegacyConfigPath() const;
