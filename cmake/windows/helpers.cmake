@@ -23,6 +23,8 @@ function(set_target_properties_plugin target)
   set_target_properties(${target} PROPERTIES VERSION 0 SOVERSION ${PLUGIN_VERSION})
 
   install(TARGETS ${target} RUNTIME DESTINATION "${target}" LIBRARY DESTINATION "${target}")
+  # OBS 30–32 only look here. OBS 33+ prefers the root DLL and skips its legacy copy.
+  install(FILES "$<TARGET_FILE:${target}>" DESTINATION "${target}/bin/64bit")
 
   install(
     FILES "$<TARGET_PDB_FILE:${target}>"
@@ -74,7 +76,9 @@ function(target_install_resources target)
       source_group("Resources/${relative_path}" FILES "${data_file}")
     endforeach()
 
-    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/" DESTINATION "${target}/data" USE_SOURCE_PERMISSIONS)
+    # Older installations can hold user credentials in data/config.json. A fresh install needs no placeholder.
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/" DESTINATION "${target}/data"
+      USE_SOURCE_PERMISSIONS PATTERN "config.json" EXCLUDE)
 
     add_custom_command(
       TARGET ${target}

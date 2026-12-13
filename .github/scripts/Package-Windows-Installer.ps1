@@ -69,11 +69,15 @@ if (!(Test-Path -LiteralPath $InstallerScript -PathType Leaf)) {
 
 $RequiredPaths = @(
     "$PluginSource/$($BuildSpec.name).dll"
-    "$PluginSource/data"
+    "$PluginSource/bin/64bit/$($BuildSpec.name).dll"
+    "$PluginSource/data/locale/zh-CN.ini"
+    "$PluginSource/data/locale/en-US.ini"
+    "$PluginSource/data/proxy/sing-box.exe"
+    "$PluginSource/data/proxy/LICENSE"
 )
 
 foreach ($RequiredPath in $RequiredPaths) {
-    if (!(Test-Path -LiteralPath $RequiredPath)) {
+    if (!(Test-Path -LiteralPath $RequiredPath -PathType Leaf)) {
         throw "Missing staged plugin file: $RequiredPath"
     }
 }

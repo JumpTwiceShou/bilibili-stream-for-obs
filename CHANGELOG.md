@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.6 - 2026-12-13
+
+- Windows 新增安装程序和卸载入口，也可继续下载 ZIP。安装包同时包含 OBS 33 起使用的新目录和早期版本的 `bin/64bit` 目录。
+- 升级时保留已有登录与代理设置。代理入口默认隐藏，遇到同时涉及 IP 和粉丝数的开播限制后显示。直连模式忽略环境代理，已启用的代理不可用时仍会阻止直连。
+- 增加 Windows 升级与卸载测试，验证插件卸载后原有配置和其他文件仍在。增加 macOS、Ubuntu 与 Flatpak 的构建流程。
+- 感谢 [@OldGodShen](https://github.com/OldGodShen) 在 [#1](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/pull/1) 中贡献安装目录适配、安装程序与多平台打包支持。
+
 ## 1.3.5 - 2026-11-27
 
 本版合并 1.3.4 的修复和以下开播优化。

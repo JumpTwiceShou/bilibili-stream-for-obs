@@ -330,6 +330,7 @@ int main(int argc, char **argv)
 	account.last_rtmp_key = "old-fixture-key";
 	account.selected_rtmp_address = "rtmp://preferred.example/live";
 	account.sync_obs_start = false;
+	account.proxy_unlocked = true;
 	const std::string nextCookies = "SESSDATA=next-fixture; bili_jct=next-csrf; DedeUserID=43";
 	reset({});
 	auto restored = config;
@@ -354,8 +355,8 @@ int main(int argc, char **argv)
 	const auto next = Core::prepareAccountLogin(account, nextCookies);
 	check(next.room_id.empty() && next.title.empty() && next.area_id == 0 && next.part_id == 0 &&
 		      next.last_rtmp_key.empty() && next.selected_rtmp_address.empty() && !next.managed_session &&
-		      !next.sync_obs_start && next.sync_obs_stop,
-	      "changing accounts isolates room/stream data while retaining synchronization preferences");
+		      !next.sync_obs_start && next.sync_obs_stop && next.proxy_unlocked,
+	      "changing accounts isolates room/stream data while retaining plugin preferences");
 	const auto nav42 = reply(R"({"code":0,"data":{"isLogin":true,"mid":42}})");
 	const auto nav43 = reply(R"({"code":0,"data":{"isLogin":true,"mid":43}})");
 	const auto room42 = reply(R"({"code":0,"data":{"room_id":42}})");
@@ -407,8 +408,8 @@ int main(int argc, char **argv)
 		      state.config.room_id.empty() && state.config.title.empty() &&
 		      state.config.last_rtmp_key.empty() &&
 		      state.config.selected_rtmp_address == account.selected_rtmp_address && state.config.mid == "42" &&
-		      !state.config.managed_session && !state.config.sync_obs_start,
-	      "expired authentication clears account data while retaining synchronization preferences");
+		      !state.config.managed_session && !state.config.sync_obs_start && state.config.proxy_unlocked,
+	      "expired authentication clears account data while retaining synchronization and proxy preferences");
 	reset({reply(R"({"code":-101,"message":"账号未登录"})")});
 	state = Core::queryAccountState(account);
 	check(state.requestSucceeded && !state.loggedIn && state.config.last_rtmp_key.empty() &&

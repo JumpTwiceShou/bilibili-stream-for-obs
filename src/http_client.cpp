@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cctype>
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -33,10 +34,15 @@ std::condition_variable queueCondition;
 std::atomic_bool stopWorker{false};
 std::thread workerThread;
 bool initialized = false;
+std::mutex proxyMutex;
+bool proxyRequired = false;
+Proxy::Endpoint proxyEndpoint;
+std::uint64_t proxyRevision = 0;
 
 using CurlHandle = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
 struct ReadConnections {
 	CurlHandle handle{nullptr, curl_easy_cleanup};
+	std::uint64_t revision = 0;
 };
 thread_local ReadConnections *jobReads = nullptr;
 
@@ -93,12 +99,13 @@ size_t headerCallback(char *buffer, size_t size, size_t count, void *userData)
 
 int transferProgress(void *data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 {
-	(void)data;
-	return stopWorker.load(std::memory_order_relaxed) ? 1 : 0;
+	const auto *endpoint = static_cast<const Proxy::Endpoint *>(data);
+	return stopWorker.load(std::memory_order_relaxed) || (endpoint && !endpoint->ready()) ? 1 : 0;
 }
 
 HttpResponse performRequest(const std::string &url, const std::string *postData,
-			    const std::vector<std::string> &headers, long timeoutMs, bool loginTicket = false,
+			    const std::vector<std::string> &headers, long timeoutMs,
+			    const Proxy::Endpoint *explicitEndpoint = nullptr, bool loginTicket = false,
 			    bool followRedirects = true)
 {
 	HttpResponse response;
@@ -106,10 +113,30 @@ HttpResponse performRequest(const std::string &url, const std::string *postData,
 		response.data = "登录跳转地址不受信任，已停止获取登录凭据";
 		return response;
 	}
+	bool useProxy;
+	Proxy::Endpoint endpoint;
+	std::uint64_t revision = 0;
+	if (explicitEndpoint) {
+		useProxy = true;
+		endpoint = *explicitEndpoint;
+	} else {
+		std::lock_guard<std::mutex> lock(proxyMutex);
+		useProxy = proxyRequired;
+		endpoint = proxyEndpoint;
+		revision = proxyRevision;
+	}
+	if (useProxy && !endpoint.ready()) {
+		response.data = "代理未就绪；已阻止 B 站接口直连，请检查代理设置。";
+		return response;
+	}
 	// Reuse read connections within one job and route. Ticket exchanges keep a private cookie jar.
-	const bool reuse = jobReads && !postData && !loginTicket;
+	const bool reuse = jobReads && !postData && !explicitEndpoint && !loginTicket;
 	CurlHandle singleRequest{nullptr, curl_easy_cleanup};
 	auto &handle = reuse ? jobReads->handle : singleRequest;
+	if (reuse && jobReads->revision != revision) {
+		handle.reset();
+		jobReads->revision = revision;
+	}
 	if (!handle)
 		handle.reset(curl_easy_init());
 	CURL *curl = handle.get();
@@ -122,6 +149,14 @@ HttpResponse performRequest(const std::string &url, const std::string *postData,
 	std::string responseCookies;
 	WriteContext writeContext{&responseData};
 	curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+	const std::string proxy = "socks5h://127.0.0.1:" + std::to_string(endpoint.port);
+	const std::string proxyUser = endpoint.user.toStdString(), proxyPassword = endpoint.password.toStdString();
+	curl_easy_setopt(curl, CURLOPT_PROXY, useProxy ? proxy.c_str() : "");
+	if (useProxy) {
+		curl_easy_setopt(curl, CURLOPT_NOPROXY, "");
+		curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, proxyUser.c_str());
+		curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, proxyPassword.c_str());
+	}
 	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
 	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeContext);
 	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
@@ -143,6 +178,7 @@ HttpResponse performRequest(const std::string &url, const std::string *postData,
 #endif
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transferProgress);
+	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, useProxy ? &endpoint : nullptr);
 	if (postData) {
 		curl_easy_setopt(curl, CURLOPT_POST, 1L);
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postData->data());
@@ -157,7 +193,7 @@ HttpResponse performRequest(const std::string &url, const std::string *postData,
 	CURLcode result = CURLE_OK;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
 	for (int redirects = 0;; ++redirects) {
-		if (stopWorker.load(std::memory_order_relaxed)) {
+		if (stopWorker.load(std::memory_order_relaxed) || (useProxy && !endpoint.ready())) {
 			result = CURLE_ABORTED_BY_CALLBACK;
 			break;
 		}
@@ -191,6 +227,13 @@ HttpResponse performRequest(const std::string &url, const std::string *postData,
 		const std::string next(redirect);
 		curl_easy_setopt(curl, CURLOPT_URL, next.c_str());
 		responseData.clear();
+	}
+	if (useProxy) {
+		curl_off_t up = 0, down = 0;
+		curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD_T, &up);
+		curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &down);
+		endpoint.counters->uploaded.fetch_add(static_cast<quint64>((std::max)(up, curl_off_t(0))));
+		endpoint.counters->downloaded.fetch_add(static_cast<quint64>((std::max)(down, curl_off_t(0))));
 	}
 	if (result != CURLE_OK) {
 		response.networkError = int(result);
@@ -242,6 +285,14 @@ void workerLoop()
 	}
 }
 } // namespace
+
+void HttpClient::setProxy(bool required, const Proxy::Endpoint &endpoint)
+{
+	std::lock_guard<std::mutex> lock(proxyMutex);
+	proxyRequired = required;
+	proxyEndpoint = endpoint;
+	++proxyRevision;
+}
 
 bool HttpClient::init()
 {
@@ -301,7 +352,13 @@ HttpResponse HttpClient::get(const std::string &url, const std::vector<std::stri
 
 HttpResponse HttpClient::getLoginTicket(const std::string &url, const std::vector<std::string> &headers, long timeoutMs)
 {
-	return performRequest(url, nullptr, headers, timeoutMs, true);
+	return performRequest(url, nullptr, headers, timeoutMs, nullptr, true);
+}
+
+HttpResponse HttpClient::getViaProxy(const std::string &url, const Proxy::Endpoint &endpoint,
+				     const std::vector<std::string> &headers, long timeoutMs)
+{
+	return performRequest(url, nullptr, headers, timeoutMs, &endpoint);
 }
 
 HttpResponse HttpClient::post(const std::string &url, const std::string &data, const std::vector<std::string> &headers,
@@ -313,6 +370,6 @@ HttpResponse HttpClient::post(const std::string &url, const std::string &data, c
 HttpResponse HttpClient::postWithoutRedirects(const std::string &url, const std::string &data,
 					     const std::vector<std::string> &headers, long timeoutMs)
 {
-	return performRequest(url, &data, headers, timeoutMs, false, false);
+	return performRequest(url, &data, headers, timeoutMs, nullptr, false, false);
 }
 } // namespace Http

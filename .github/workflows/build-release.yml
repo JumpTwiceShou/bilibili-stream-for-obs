@@ -11,14 +11,13 @@ on:
         options:
           - RelWithDebInfo
           - Release
-      publish_rolling:
-        description: Publish or update the AutoBuild prerelease
+      publish_preview:
+        description: Publish a prerelease for this commit
         required: true
         default: false
         type: boolean
   push:
     branches:
-      - main
       - 'release/**'
     tags:
       - '[0-9]*'
@@ -53,6 +52,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Prepare build metadata
         id: meta
@@ -65,8 +65,8 @@ jobs:
           artifact_name="$(jq -r '.name // empty' buildspec.json)"
           version="$(jq -r '.version // empty' buildspec.json)"
           product="$(jq -r '.displayName // .name // empty' buildspec.json)"
-          if [[ -z "$artifact_name" || -z "$version" || -z "$product" ]]; then
-            echo '::error::buildspec.json must declare name/displayName and version.'
+          if [[ "$artifact_name" != "bilibili-stream-for-obs" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || -z "$product" || "$product" == *$'\n'* ]]; then
+            echo '::error::Invalid project metadata in buildspec.json.'
             exit 1
           fi
 
@@ -76,7 +76,7 @@ jobs:
               echo "::error::Tag $GITHUB_REF_NAME does not match buildspec.json version $version."
               exit 1
             fi
-            configuration=Release
+            configuration=RelWithDebInfo
           elif [[ -n "$INPUT_CONFIGURATION" ]]; then
             configuration="$INPUT_CONFIGURATION"
           else
@@ -101,6 +101,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Build plugin
         uses: ./.github/actions/build-plugin
@@ -120,57 +121,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           ./.github/scripts/Package-Windows-Installer.ps1 -Target x64 -Configuration '${{ needs.metadata.outputs.configuration }}'
 
-      - name: Smoke test Windows installer
+      - name: Test Windows upgrade and uninstall
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $BuildSpec = Get-Content -LiteralPath 'buildspec.json' -Raw | ConvertFrom-Json
-          $Installer = Get-ChildItem -LiteralPath 'release' -Filter '*-windows-x64-Installer.exe' |
-            Select-Object -First 1
-          if (!$Installer) {
-            throw 'Windows installer was not found.'
-          }
-
-          $InstallDir = Join-Path $env:RUNNER_TEMP 'bilibili-stream-for-obs-setup-smoke'
-          if (Test-Path -LiteralPath $InstallDir) {
-            Remove-Item -LiteralPath $InstallDir -Recurse -Force
-          }
-
-          $Install = Start-Process -FilePath $Installer.FullName `
-            -ArgumentList @('/S', "/D=$InstallDir") `
-            -Wait -PassThru
-          if ($Install.ExitCode -ne 0) {
-            throw "Installer exited with code $($Install.ExitCode)"
-          }
-
-          $ExpectedFiles = @(
-            "$InstallDir/$($BuildSpec.name).dll"
-            "$InstallDir/data/locale/zh-CN.ini"
-            "$InstallDir/uninstall.exe"
-          )
-          foreach ($ExpectedFile in $ExpectedFiles) {
-            if (!(Test-Path -LiteralPath $ExpectedFile)) {
-              throw "Missing installed file: $ExpectedFile"
-            }
-          }
-
-          $Uninstall = Start-Process -FilePath "$InstallDir/uninstall.exe" `
-            -ArgumentList '/S' `
-            -Wait -PassThru
-          if ($Uninstall.ExitCode -ne 0) {
-            throw "Uninstaller exited with code $($Uninstall.ExitCode)"
-          }
-
-          for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
-            if (!(Test-Path -LiteralPath "$InstallDir/$($BuildSpec.name).dll")) {
-              break
-            }
-            Start-Sleep -Seconds 1
-          }
-          if (Test-Path -LiteralPath "$InstallDir/$($BuildSpec.name).dll") {
-            throw 'Uninstall left the plugin DLL behind.'
-          }
+        run: ./.github/scripts/Test-Windows-Installer.ps1
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
@@ -188,14 +141,14 @@ jobs:
     timeout-minutes: 120
     needs: metadata
     env:
-      MACOS_SIGNING_APPLICATION_IDENTITY: ${{ secrets.MACOS_SIGNING_APPLICATION_IDENTITY }}
-      MACOS_SIGNING_INSTALLER_IDENTITY: ${{ secrets.MACOS_SIGNING_INSTALLER_IDENTITY }}
-      MACOS_SIGNING_CERT: ${{ secrets.MACOS_SIGNING_CERT }}
-      MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-      MACOS_SIGNING_PROVISIONING_PROFILE: ${{ secrets.MACOS_SIGNING_PROVISIONING_PROFILE }}
-      MACOS_NOTARIZATION_USERNAME: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-      MACOS_NOTARIZATION_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+      MACOS_SIGNING_APPLICATION_IDENTITY: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_APPLICATION_IDENTITY || '' }}
+      MACOS_SIGNING_INSTALLER_IDENTITY: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_INSTALLER_IDENTITY || '' }}
+      MACOS_SIGNING_CERT: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_CERT || '' }}
+      MACOS_SIGNING_CERT_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
+      MACOS_SIGNING_PROVISIONING_PROFILE: ${{ github.ref_type == 'tag' && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
+      MACOS_NOTARIZATION_USERNAME: ${{ github.ref_type == 'tag' && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+      MACOS_NOTARIZATION_PASSWORD: ${{ github.ref_type == 'tag' && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -207,6 +160,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           submodules: recursive
 
       - name: Restore ccache
@@ -287,6 +241,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           submodules: recursive
 
       - name: Restore ccache
@@ -351,6 +306,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           submodules: recursive
 
       - name: Prepare Flatpak runtimes
@@ -377,8 +333,10 @@ jobs:
           retention-days: 14
 
   release:
-    name: Draft GitHub release
-    if: github.ref_type == 'tag'
+    name: Prepare release
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_preview && github.ref == 'refs/heads/main')
     needs:
       - metadata
       - windows
@@ -425,142 +383,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          {
-            echo '### Checksums'
-            echo
-            for file in release-assets/*; do
-              printf '    %s: %s\n' "$(basename "$file")" "$(sha256sum "$file" | cut -d' ' -f1)"
-            done
-          } > CHECKSUMS.txt
+          (cd release-assets && sha256sum *) > CHECKSUMS.txt
           cat CHECKSUMS.txt
 
-      - name: Create or update draft release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if existing_draft="$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
-            if [[ "$existing_draft" != "true" ]]; then
-              echo "::error::Release $TAG is already published; refusing to modify it."
-              exit 1
-            fi
-            gh release upload "$TAG" release-assets/* CHECKSUMS.txt --clobber
-            gh release edit "$TAG" --notes-file CHECKSUMS.txt
-            exit 0
-          fi
-
-          gh release create "$TAG" release-assets/* CHECKSUMS.txt \
-            --draft \
-            --title "${{ needs.metadata.outputs.product }} $TAG" \
-            --notes-file CHECKSUMS.txt \
-            --target "$GITHUB_SHA"
-
-  rolling-release:
-    name: Rolling AutoBuild prerelease
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_rolling && github.ref == 'refs/heads/main')
-    needs:
-      - metadata
-      - windows
-      - macos
-      - ubuntu
-      - flatpak
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Download packages
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Collect release assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir release-assets
-          find artifacts -type f -exec cp -t release-assets {} +
-
-          expected=(
-            '*.zip'
-            '*-windows-x64-Installer.exe'
-            '*-macos-universal.pkg'
-            '*-macos-x86_64.pkg'
-            '*-ubuntu-22.04.deb'
-            '*-ubuntu-24.04.deb'
-            '*-ubuntu-22.04-dbgsym.ddeb'
-            '*-ubuntu-24.04-dbgsym.ddeb'
-            '*-source.tar.xz'
-            '*.flatpak'
-          )
-          for pattern in "${expected[@]}"; do
-            if ! compgen -G "release-assets/${pattern}" > /dev/null; then
-              echo "::error::Missing release asset matching ${pattern}"
-              exit 1
-            fi
-          done
-
-      - name: Generate checksums and release notes
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo '### Checksums'
-            echo
-            for file in release-assets/*; do
-              printf '    %s: %s\n' "$(basename "$file")" "$(sha256sum "$file" | cut -d' ' -f1)"
-            done
-          } > CHECKSUMS.txt
-
-          {
-            echo "## ${{ needs.metadata.outputs.product }} AutoBuild"
-            echo
-            echo "- Version: \`${{ needs.metadata.outputs.version }}\`"
-            echo "- Commit: \`$GITHUB_SHA\`"
-            echo "- Built at: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo
-            cat CHECKSUMS.txt
-          } > ROLLING-NOTES.txt
-          cat ROLLING-NOTES.txt
-
-      - name: Create or update AutoBuild prerelease
+      - name: Create a version draft or an explicitly requested preview
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: autobuild
-          TITLE: ${{ needs.metadata.outputs.product }} AutoBuild
+          TAG: ${{ github.ref_name }}
+          PRODUCT: ${{ needs.metadata.outputs.product }}
         run: |
           set -euo pipefail
-
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            is_prerelease="$(gh release view "$TAG" --json isPrerelease --jq '.isPrerelease')"
-            if [[ "$is_prerelease" != "true" ]]; then
-              echo "::error::Release $TAG exists but is not a prerelease; refusing to modify it."
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::A release or draft already exists for $TAG. Leaving its assets intact."
               exit 1
             fi
-
-            gh release upload "$TAG" release-assets/* CHECKSUMS.txt --clobber
-            gh release edit "$TAG" --prerelease --title "$TITLE" --notes-file ROLLING-NOTES.txt
-          else
             gh release create "$TAG" release-assets/* CHECKSUMS.txt \
-              --prerelease \
-              --title "$TITLE" \
-              --notes-file ROLLING-NOTES.txt \
-              --target "$GITHUB_SHA"
+              --verify-tag --draft --title "$PRODUCT $TAG" --notes-file CHECKSUMS.txt
+          else
+            gh release create "autobuild-${GITHUB_SHA:0:12}" release-assets/* CHECKSUMS.txt \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$PRODUCT preview ${GITHUB_SHA:0:12}" --notes-file CHECKSUMS.txt
           fi
-
-          keep_file="$(mktemp)"
-          find release-assets -maxdepth 1 -type f -printf '%f\n' | sort > "$keep_file"
-          echo 'CHECKSUMS.txt' >> "$keep_file"
-          sort -o "$keep_file" "$keep_file"
-
-          while IFS= read -r asset; do
-            if ! grep -Fqx "$asset" "$keep_file"; then
-              gh release delete-asset "$TAG" "$asset" --yes
-            fi
-          done < <(gh release view "$TAG" --json assets --jq '.assets[].name')

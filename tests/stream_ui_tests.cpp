@@ -330,7 +330,7 @@ int main(int argc, char **argv)
 			check(!label->text().contains("fixture-stream-key"), "stream key remains hidden");
 		dialog->reject();
 	});
-	UI::streamRoutesDialog(nullptr, routes, 1, "fixture-stream-key", true,
+	UI::streamRoutesDialog(nullptr, routes, 1, "fixture-stream-key", false, true,
 			       [&](const QString &address, QString &) {
 				       ++applied;
 				       return address == routes[1].url;
@@ -365,7 +365,7 @@ int main(int argc, char **argv)
 		start->click();
 	});
 	UI::streamRoutesDialog(
-		nullptr, routes, 1, "fixture-stream-key", true, [](const QString &, QString &) { return true; },
+		nullptr, routes, 1, "fixture-stream-key", false, true, [](const QString &, QString &) { return true; },
 		actions);
 	check(obsStarts == 1, "direct OBS start applies selected route once and closes the route dialog");
 	QTimer::singleShot(20, &app, [&] {
@@ -375,7 +375,7 @@ int main(int argc, char **argv)
 		dialog->reject();
 	});
 	UI::streamRoutesDialog(
-		nullptr, routes, 1, "old-key", false, [](const QString &, QString &) { return true; }, actions);
+		nullptr, routes, 1, "old-key", false, false, [](const QString &, QString &) { return true; }, actions);
 	check(obsStarts == 1, "closing historical route dialog never starts OBS");
 	actions.startObs = [&](const QString &, QString &error) {
 		error = "fixture start rejected";
@@ -390,7 +390,7 @@ int main(int argc, char **argv)
 		dialog->reject();
 	});
 	UI::streamRoutesDialog(
-		nullptr, routes, 1, "fixture-stream-key", true, [](const QString &, QString &) { return true; },
+		nullptr, routes, 1, "fixture-stream-key", false, true, [](const QString &, QString &) { return true; },
 		actions);
 	bool sessionActive = true;
 	actions.sessionActive = [&] {
@@ -405,7 +405,7 @@ int main(int argc, char **argv)
 		dialog->reject();
 	});
 	UI::streamRoutesDialog(
-		nullptr, routes, 1, "fixture-stream-key", true, [](const QString &, QString &) { return true; },
+		nullptr, routes, 1, "fixture-stream-key", false, true, [](const QString &, QString &) { return true; },
 		actions);
 	sessionActive = true;
 	actions.obsActive = [] {
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
 		dialog->reject();
 	});
 	UI::streamRoutesDialog(
-		nullptr, routes, 1, "fixture-stream-key", true, [](const QString &, QString &) { return true; },
+		nullptr, routes, 1, "fixture-stream-key", false, true, [](const QString &, QString &) { return true; },
 		actions);
 	int roomRequests = 0;
 	UI::RoomApplyCallback lateRoom;

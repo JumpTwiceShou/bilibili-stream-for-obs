@@ -4,6 +4,12 @@
 
 本仓库公开发布版本从 `1.0.0` 开始。使用方式整体参考 [Zarosmm/obs-bilibili-stream](https://github.com/Zarosmm/obs-bilibili-stream)，并融合了 [lanyangyin/OBSscripts-bilibili-live](https://github.com/lanyangyin/OBSscripts-bilibili-live) 中与 OBS 前端事件同步相关的思路。
 
+## 1.3.6 更新
+
+Windows 现在提供安装程序和 ZIP，兼容 OBS 33 起使用的新插件目录，并保留旧版 OBS 的 DLL 路径。感谢 [@OldGodShen](https://github.com/OldGodShen) 在 [PR #1](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/pull/1) 中贡献目录适配、安装器和跨平台构建。
+
+已有登录与代理设置会保留。Windows 的「代理设置」入口默认隐藏，开播时收到同时涉及 IP 和粉丝数的限制提示后才会显示。此前已经启用过该入口或配置过节点的用户可以继续使用。插件直连时忽略环境代理，开启代理后若节点不可用，相应请求会被阻止。
+
 ## 1.3.5 更新
 
 - OBS 启动时直接恢复上次保存的账号和直播间，可以立即点击开播。
@@ -11,7 +17,6 @@
 - B 站要求实名认证时，插件在原生窗口显示本次验证二维码，等待 B 站确认后自动重试开播。
 - 获取直播版本超时后可在原窗口重试。登录菜单新增「刷新登录与直播间状态」。
 - 开播失败时后台检查插件更新，有新版本即可进入 GitHub 最新发布页。
-- 移除了未使用的代理 / VPN 组件，插件只使用 OBS 与 Bilibili 的直连推流链路。
 
 ## 1.3.1 更新
 
@@ -29,14 +34,14 @@
 
 ### Windows
 
-1. 从本仓库 [最新发布页](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest) 下载 `*-windows-x64-Installer.exe` 并运行。
+1. 退出 OBS，从本仓库[最新发布页](https://github.com/JumpTwiceShou/bilibili-stream-for-obs/releases/latest) 下载 `*-windows-x64-Installer.exe` 并运行。
 2. 按安装向导确认插件目录。默认目录为：
 
    ```text
    C:\ProgramData\obs-studio\plugins\bilibili-stream-for-obs
    ```
 
-3. 便携版 OBS 可将安装目录改为 OBS 安装目录下的 `plugins\bilibili-stream-for-obs`。
+3. OBS 33 及以后的便携版请将安装目录改为 OBS 根目录下的 `plugins\bilibili-stream-for-obs`。
 4. 安装完成后启动 OBS Studio。卸载时从 Windows“应用和功能”中移除，或运行插件目录中的 `uninstall.exe`。
 
 也可以下载 ZIP 手动安装。将解压后的 `bilibili-stream-for-obs` 文件夹放到 OBS 插件目录。确认目录结构如下：
@@ -45,12 +50,13 @@
    C:\ProgramData\obs-studio\plugins\
    └── bilibili-stream-for-obs\
        ├── bilibili-stream-for-obs.dll
+       ├── bin\64bit\bilibili-stream-for-obs.dll
        └── data\
-           └── locale\
-               └── (相关 .ini 语言文件)
+           ├── locale\
+           └── proxy\
    ```
 
-   便携版 OBS 请将同一文件夹放到 OBS 安装目录下的 `plugins` 文件夹，不要使用旧的 `obs-plugins` 文件夹。
+两个 DLL 内容相同。OBS 33 起优先读取根目录中的版本，旧版会读取 `bin\64bit`。请保留整个文件夹。详见 [OBS 插件目录说明](https://obsproject.com/kb/legacy-plugin-developer-info)。
 
 重启 OBS Studio，菜单栏中出现“Bilibili直播”即代表插件已加载。
 
@@ -139,7 +145,9 @@ cmake --build --preset windows-ci-x64 --parallel
 ctest --preset windows-ci-x64
 ```
 
-GitHub Actions 会在推送 `main`、手动触发或提交版本标签时构建 Windows x64、macOS Universal、macOS x86_64、Ubuntu 22.04/24.04 和 Flatpak x86_64 版本。每次 `main` 构建成功后都会自动更新固定标签 `autobuild` 的预发布包；手动运行也可以选择发布一次 AutoBuild。版本标签会在所有平台成功后生成独立草稿 Release，包含 Windows Setup、Windows ZIP、两个 macOS PKG、Ubuntu DEB 与调试符号包、Flatpak、源码包以及 `CHECKSUMS.txt`。
+Windows 构建会自动下载并校验 [sing-box 1.14.3](https://github.com/SagerNet/sing-box/releases/tag/v1.14.3) 的公开核心及许可证，无需个人配置。其他平台的构建包暂不包含代理核心。
+
+GitHub Actions 在 PR、`release/**` 分支、版本标签或手动运行时构建 Windows x64、macOS、Ubuntu 和 Flatpak 包。版本标签生成带 `CHECKSUMS.txt` 的发布草稿。仅在 `main` 手动运行并选择发布预览版时，才会按提交创建预览版。
 
 ## 致谢与参考
 

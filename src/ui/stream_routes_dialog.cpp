@@ -12,7 +12,7 @@
 
 namespace UI {
 void streamRoutesDialog(QWidget *parent, const Core::StreamRoutes &routes, int selected, const std::string &key,
-			bool currentSession, std::function<bool(const QString &, QString &)> apply,
+			bool streamProxy, bool currentSession, std::function<bool(const QString &, QString &)> apply,
 			StreamRouteActions actions)
 {
 	QDialog dialog(parent);
@@ -28,7 +28,10 @@ void streamRoutesDialog(QWidget *parent, const Core::StreamRoutes &routes, int s
 	liveStatus->setFont(headingFont);
 	layout->addWidget(liveStatus);
 	auto *note = new QLabel(
-		"OBS 推流直连：默认选择实测连接延迟最低的可用线路。延迟仅用于推荐，不代表地理距离或持续推流带宽。");
+		streamProxy
+			? QStringLiteral("OBS 推流走代理：默认选择本次经代理开播后 B 站返回的地址。")
+			: QStringLiteral(
+				  "OBS 推流直连：默认选择实测连接延迟最低的可用线路。延迟仅用于推荐，不代表地理距离或持续推流带宽。"));
 	note->setWordWrap(true);
 	layout->addWidget(note);
 	auto *list = new QListWidget;

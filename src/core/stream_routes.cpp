@@ -61,7 +61,7 @@ StreamRoutes obsStreamRoutes()
 	return routes;
 }
 
-int preferredStreamRoute(const StreamRoutes &routes, const QString &apiAddress)
+int preferredStreamRoute(const StreamRoutes &routes, const QString &apiAddress, bool streamProxy)
 {
 	int api = -1, best = -1;
 	for (int i = 0; i < routes.size(); ++i) {
@@ -70,7 +70,7 @@ int preferredStreamRoute(const StreamRoutes &routes, const QString &apiAddress)
 		if (routes[i].latencyMs >= 0 && (best < 0 || routes[i].latencyMs < routes[best].latencyMs))
 			best = i;
 	}
-	return best < 0 ? api : best;
+	return streamProxy || best < 0 ? api : best;
 }
 
 void measureDirectRoutes(QObject *context, StreamRoutes routes, std::function<void(StreamRoutes)> complete,

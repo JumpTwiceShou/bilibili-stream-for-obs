@@ -76,12 +76,11 @@ int main()
 	expect(!Core::jsonInteger(json11::Json("8x"), value, 1), "rejects a malformed numeric string");
 	expect(!Core::jsonInteger(json11::Json(1.5), value, 1), "rejects a fractional JSON number");
 	expect(!Core::jsonInteger(json11::Json(), value, 1), "rejects a missing value without throwing");
-	expect(Core::isIpFollowerRestriction("当前IP开播要求粉丝数大于100"),
-	       "recognizes the actionable IP/follower restriction message");
+	expect(Core::isIpFollowerRestriction("当前IP开播要求粉丝数大于100"), "IP/follower restriction unlocks proxy");
 	expect(Core::isIpFollowerRestriction("Current IP requires at least 100 followers"),
-	       "recognizes the English IP/follower restriction message");
+	       "English restriction unlocks proxy");
 	expect(!Core::isIpFollowerRestriction("粉丝数不足") && !Core::isIpFollowerRestriction("当前IP无效"),
-	       "unrelated errors are not treated as an IP/follower restriction");
+	       "unrelated errors keep entry hidden");
 	expect(!Core::isIpFollowerRestriction("subscription follower count"), "IP must be an independent token");
 	bool identified = true;
 	for (const auto &flag : {json11::Json(true), json11::Json(1), json11::Json("1")}) {

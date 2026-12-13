@@ -152,7 +152,8 @@ ${_usage_host:-}"
 
   log_group "Creating source tarball for ${product_name}..."
   pushd ${project_root}
-  sudo cmake --build build_${target%%-*} --config ${config} -t package_source ${cmake_args} -v
+  git archive --format=tar --prefix="${product_name}-${product_version}/" HEAD \
+    | xz -T0 > "${project_root}/release/${product_name}-${product_version}-source.tar.xz"
   popd
 
   if (( package )) {
